@@ -153,17 +153,39 @@ object ImageDecodeManager {
         }
 
         val crop = Bitmap.createBitmap(full, l, t, cropW, cropH)
-        val ocr = runOcr(crop)
+        val boxesRes = com.example.quiz.OcrEngine.recognizeWithBoxes(crop)
+        val ocr = if (boxesRes.isSuccess) Result.success(boxesRes.getOrThrow().joinToString("\n") { it.text }) else runOcr(crop)
         crop.recycle()
         full.recycle()
 
         val text = ocr.getOrElse { "" }
+        val boxes = boxesRes.getOrNull().orEmpty()
         val wordCount = text.split(Regex("\\s+")).count { it.isNotBlank() }
         val body = if (text.isNotBlank()) {
-            "🔍 OCR region (left=$l, top=$t, $cropW x $cropH px dari gambar ${iw}x${ih}px) — $wordCount kata:\n$text"
+            buildString {
+                appendLine("🔍 OCR region (left=$l, top=$t, ${cropW}x${cropH}px dari gambar ${iw}x${ih}px) — $wordCount kata:")
+                appendLine(text)
+                if (boxes.isNotEmpty()) {
+                    appendLine()
+                    appendLine("Bounding boxes (koordinat gambar sumber):")
+                    val arr = org.json.JSONArray()
+                    for (bb in boxes.take(80)) {
+                        arr.put(
+                            org.json.JSONObject().apply {
+                                put("text", bb.text)
+                                put("x", l + bb.left)
+                                put("y", t + bb.top)
+                                put("w", (bb.right - bb.left).coerceAtLeast(0))
+                                put("h", (bb.bottom - bb.top).coerceAtLeast(0))
+                            }
+                        )
+                    }
+                    append(arr.toString())
+                }
+            }.trimEnd()
         } else {
             val why = ocr.exceptionOrNull()?.message?.let { " (penyebab: $it)" } ?: ""
-            "🔍 OCR region (left=$l, top=$t, $cropW x $cropH px) TIDAK menemukan teks$why. Coba perbesar region, atau ambil screenshot baru lalu ulangi."
+            "🔍 OCR region (left=$l, top=$t, ${cropW}x${cropH}px) TIDAK menemukan teks$why. Coba perbesar region, atau ambil screenshot baru lalu ulangi."
         }
         ToolResult("ok", result = body)
     }

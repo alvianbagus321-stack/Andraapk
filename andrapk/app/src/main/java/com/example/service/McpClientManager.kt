@@ -1281,7 +1281,12 @@ object McpClientManager {
         return ToolResult("ok", result = sb.toString().trim())
     }
 
-    fun listServerToolsReport(serverId: String): ToolResult {
+    fun listServerToolsReport(
+        serverId: String,
+        compact: Boolean = false,
+        offset: Int = 0,
+        limit: Int = 40
+    ): ToolResult {
         if (!initialized) init()
         val server = getServer(serverId)
             ?: return ToolResult("error", message = "Server MCP '$serverId' tidak ditemukan.")
@@ -1291,11 +1296,22 @@ object McpClientManager {
                 result = "Server MCP '${server.name}' belum memiliki daftar tool (status: ${server.statusDetail}). Hubungkan dulu dari Katalog Tools -> tab MCP."
             )
         }
+        val total = server.tools.size
+        val safeOffset = offset.coerceIn(0, total)
+        val safeLimit = limit.coerceIn(1, 100)
+        val slice = server.tools.drop(safeOffset).take(safeLimit)
         val sb = StringBuilder()
-        sb.appendLine("Tools MCP ${server.name} (${server.tools.size}):")
-        server.tools.take(40).forEachIndexed { idx, t ->
-            sb.appendLine("${idx + 1}. ${t.name}: ${t.description.take(180)}")
-            sb.appendLine("   schema: ${t.inputSchemaJson.take(300)}")
+        sb.appendLine("Tools MCP ${server.name} (menampilkan ${slice.size} dari $total, offset=$safeOffset, compact=$compact):")
+        slice.forEachIndexed { idx, t ->
+            val descLimit = if (compact) 80 else 180
+            sb.appendLine("${safeOffset + idx + 1}. ${t.name}: ${t.description.take(descLimit)}")
+            if (!compact) {
+                sb.appendLine("   schema: ${t.inputSchemaJson.take(300)}")
+            }
+        }
+        val nextOffset = safeOffset + slice.size
+        if (nextOffset < total) {
+            sb.appendLine("... masih ada ${total - nextOffset} tool lagi (gunakan offset=$nextOffset, limit=$safeLimit).")
         }
         return ToolResult("ok", result = sb.toString().trim())
     }

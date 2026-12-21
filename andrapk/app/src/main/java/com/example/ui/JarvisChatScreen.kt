@@ -9,6 +9,9 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -101,6 +104,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -123,9 +127,11 @@ import com.example.service.ToolManager
 import com.example.service.VmState
 import com.example.ui.theme.GlassChromeTint
 import com.example.ui.theme.GlassCodeCanvas
+import com.example.ui.theme.GlassCodeText
 import com.example.ui.theme.GlassDivider
 import com.example.ui.theme.GlassElevatedTint
 import com.example.ui.theme.GlassRadius
+import com.example.ui.theme.GlassShadowSoft
 import com.example.ui.theme.GlassSurfaceTint
 import com.example.ui.theme.GlassUserBubbleTint
 import com.example.ui.theme.JarvisAmber
@@ -145,6 +151,11 @@ import com.example.ui.theme.pressScale
 import com.example.ui.theme.rememberPressScale
 import com.example.ui.theme.rememberReliableImeState
 import com.example.ui.theme.specularGlass
+import androidx.compose.ui.graphics.graphicsLayer
+import com.example.ui.components.SaturnEmblem
+import com.example.ui.theme.ContentSizeSpring
+import com.example.ui.theme.LocalAndraTheme
+import com.example.ui.theme.rememberReduceMotion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -983,6 +994,24 @@ private fun ChatMessagesList(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(top = 8.dp, bottom = 14.dp)
     ) {
+        item(key = "saturn_chat_greeting", contentType = "greeting") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = if (messages.isEmpty()) 48.dp else 6.dp, bottom = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                SaturnEmblem(size = if (messages.isEmpty()) 58.dp else 36.dp, spinning = false)
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Asisten Andra Core · Model Aktif",
+                    color = JarvisTextSecondary,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+
         items(
             items = messages,
             key = { it.id },
@@ -1121,7 +1150,7 @@ private fun ChatLiveProgressBanner(viewModel: JarvisViewModel) {
             HorizontalDivider(color = GlassDivider, thickness = 0.75.dp)
             Text(
                 text = liveThought.orEmpty(),
-                color = JarvisTextSecondary,
+                color = GlassCodeText,
                 fontSize = 11.sp,
                 fontFamily = FontFamily.Monospace,
                 lineHeight = 15.5.sp,
@@ -1281,6 +1310,12 @@ private fun ChatComposerFooter(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .shadow(
+                    elevation = 10.dp,
+                    shape = RoundedCornerShape(GlassRadius.Pill),
+                    ambientColor = GlassShadowSoft,
+                    spotColor = GlassShadowSoft
+                )
                 .clip(RoundedCornerShape(GlassRadius.Pill))
                 .floatingGlassChrome(cornerRadius = GlassRadius.Pill)
                 .padding(horizontal = 6.dp, vertical = 4.dp),
@@ -1660,20 +1695,10 @@ fun ChatBubble(
             Box(
                 modifier = Modifier
                     .size(28.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .specularGlass(
-                        cornerRadius = 10.dp,
-                        fillColor = GlassElevatedTint,
-                        active = true
-                    ),
+                    .padding(top = 2.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = "A",
-                    color = JarvisCyan,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                SaturnEmblem(size = 26.dp, spinning = false)
             }
             Spacer(modifier = Modifier.width(8.dp))
         }
@@ -1906,15 +1931,22 @@ fun ThinkingTraceCard(
 ) {
     var isExpanded by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val reduceMotion = rememberReduceMotion()
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (isExpanded) 180f else 0f,
+        animationSpec = tween(if (reduceMotion) 0 else 200),
+        label = "thinking_chevron_rot"
+    )
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(bottom = 8.dp)
+            .animateContentSize(animationSpec = ContentSizeSpring)
             .clip(RoundedCornerShape(GlassRadius.Control))
             .specularGlass(
                 cornerRadius = GlassRadius.Control,
-                fillColor = GlassElevatedTint
+                fillColor = Color.White.copy(alpha = 0.06f)
             )
             .clickable { isExpanded = !isExpanded }
             .padding(horizontal = 10.dp, vertical = 8.dp)
@@ -1932,12 +1964,12 @@ fun ThinkingTraceCard(
                 Icon(
                     imageVector = Icons.Default.Psychology,
                     contentDescription = null,
-                    tint = JarvisAmber,
+                    tint = JarvisTextSecondary,
                     modifier = Modifier.size(15.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = if (!actionToolName.isNullOrBlank()) "Penalaran · $actionToolName" else "Proses Berpikir",
+                    text = if (!actionToolName.isNullOrBlank()) "Proses Berpikir · $actionToolName" else "Proses Berpikir",
                     color = JarvisTextPrimary,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Medium,
@@ -1947,10 +1979,12 @@ fun ThinkingTraceCard(
             }
 
             Icon(
-                imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                imageVector = Icons.Default.ExpandMore,
                 contentDescription = if (isExpanded) "Tutup" else "Lihat detail",
                 tint = JarvisTextSecondary,
-                modifier = Modifier.size(17.dp)
+                modifier = Modifier
+                    .size(18.dp)
+                    .graphicsLayer { rotationZ = chevronRotation }
             )
         }
 
@@ -1965,7 +1999,7 @@ fun ThinkingTraceCard(
                 ) {
                     Text(
                         text = thinking,
-                        color = JarvisTextSecondary,
+                        color = GlassCodeText,
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
                         lineHeight = 15.5.sp

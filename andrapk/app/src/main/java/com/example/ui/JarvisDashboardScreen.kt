@@ -12,10 +12,21 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -24,6 +35,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.*
@@ -32,12 +44,20 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -45,8 +65,23 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.model.AiPermissionMode
 import com.example.model.ServerLogItem
+import com.example.service.McpClientManager
+import com.example.service.McpConnectionState
+import com.example.service.ToolManager
+import com.example.service.TunnelConfigStore
 import com.example.service.TunnelManager
+import com.example.service.TunnelMode
+import com.example.service.VirtualComputerManager
+import com.example.service.VmState
+import com.example.BuildConfig
+import com.example.ui.components.CeramicCircleButton
+import com.example.ui.components.GlassCard
+import com.example.ui.components.LiquidSegmentedControl
+import com.example.ui.components.SaturnHero
+import com.example.ui.components.SlateSecondaryButton
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.*
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +89,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.*
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 private val CardBorder = BorderStroke(1.dp, JarvisBorder)
 private val CardBorderSubtle = BorderStroke(1.dp, JarvisBorder.copy(alpha = 0.6f))
@@ -64,14 +102,17 @@ private val LogTimeFormatter = object : ThreadLocal<SimpleDateFormat>() {
 }
 
 @Composable
-private fun rememberAppSwitchColors(): SwitchColors = SwitchDefaults.colors(
-    checkedThumbColor = Color.White,
-    checkedTrackColor = JarvisCyan,
-    checkedBorderColor = Color.Transparent,
-    uncheckedThumbColor = JarvisTextSecondary,
-    uncheckedTrackColor = JarvisSurfaceVariant,
-    uncheckedBorderColor = JarvisBorderStrong
-)
+private fun rememberAppSwitchColors(): SwitchColors {
+    val theme = LocalAndraTheme.current
+    return SwitchDefaults.colors(
+        checkedThumbColor = theme.accent,
+        checkedTrackColor = theme.accent.copy(alpha = 0.34f),
+        checkedBorderColor = theme.accent.copy(alpha = 0.55f),
+        uncheckedThumbColor = SwitchThumbOff,
+        uncheckedTrackColor = SwitchTrackOff,
+        uncheckedBorderColor = JarvisBorder
+    )
+}
 
 @Composable
 private fun rememberResumeTick(): Int {
@@ -92,15 +133,20 @@ private fun rememberResumeTick(): Int {
 @Composable
 fun JarvisDashboardScreen(
     viewModel: JarvisViewModel,
-    onRequestMediaProjection: () -> Unit
+    onRequestMediaProjection: () -> Unit,
+    onNavigateToTab: (Int) -> Unit = {},
+    onOpenThemeSettings: () -> Unit = {}
 ) {
     var showAiConfigDialog by remember { mutableStateOf(false) }
     var openAiConfigOnFreeTab by remember { mutableStateOf(false) }
     var openAiConfigPresetId by remember { mutableStateOf<String?>(null) }
     var showMcpHelpDialog by remember { mutableStateOf(false) }
     var selectedLog by remember { mutableStateOf<ServerLogItem?>(null) }
+    var selectedSection by remember { mutableIntStateOf(0) }
 
     val logs by viewModel.serverLogs.collectAsStateWithLifecycle()
+    val isServerRunning by viewModel.isServerRunning.collectAsStateWithLifecycle()
+    val reduceMotion = rememberReduceMotion()
 
     val onOpenAiConfig = remember {
         { freeTab: Boolean, presetId: String? ->
@@ -113,74 +159,175 @@ fun JarvisDashboardScreen(
     val onSelectLog = remember { { item: ServerLogItem -> selectedLog = item } }
     val onClearLogs = remember(viewModel) { { viewModel.clearLogs() } }
 
+    val sideTabs = remember {
+        listOf(
+            "01" to "Utama",
+            "02" to "Suara",
+            "03" to "Model",
+            "04" to "Sistem"
+        )
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(top = 14.dp, bottom = GlassSpacing.FloatingNavClearance)
+        contentPadding = PaddingValues(top = 6.dp, bottom = GlassSpacing.FloatingNavClearance)
     ) {
-        item(key = "floating_window", contentType = "card") {
-            DashboardFloatingWindowCard(viewModel = viewModel)
-        }
+        // Hero Centerpiece: Eyebrow + Andra Core + Left Vertical Side Tabs + Interactive Saturnus `< 360° >`
+        item(key = "saturn_hero", contentType = "hero") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp, bottom = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "v${BuildConfig.VERSION_NAME} · BUILD ${BuildConfig.VERSION_CODE}",
+                    color = JarvisTextTertiary,
+                    fontSize = 10.5.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 1.4.sp
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Andra Core",
+                    color = JarvisTextPrimary,
+                    fontSize = 27.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.5).sp
+                )
+                Spacer(modifier = Modifier.height(6.dp))
 
-        item(key = "version_banner", contentType = "banner") {
-            DashboardVersionBanner()
-        }
+                Box(
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    // Vertical Side Tabs di tepi kiri dengan indikator putih spring-sliding
+                    VerticalDashboardSideRail(
+                        tabs = sideTabs,
+                        selectedIndex = selectedSection,
+                        onSelect = { selectedSection = it },
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 2.dp)
+                    )
 
-        item(key = "crash_report", contentType = "banner") {
-            DashboardCrashReportCard()
-        }
-
-        item(key = "quiz_analyzer", contentType = "card") {
-            DashboardQuizAnalyzerCard(viewModel = viewModel)
-        }
-
-        item(key = "voice_assistant", contentType = "card") {
-            DashboardVoiceAssistantCard(viewModel = viewModel)
-        }
-
-        item(key = "ai_endpoint", contentType = "card") {
-            DashboardAiEndpointCard(
-                viewModel = viewModel,
-                onOpenConfig = onOpenAiConfig
-            )
-        }
-
-        item(key = "system_services", contentType = "card") {
-            DashboardSystemServicesCard(
-                viewModel = viewModel,
-                onRequestMediaProjection = onRequestMediaProjection
-            )
-        }
-
-        item(key = "token_credentials", contentType = "card") {
-            DashboardTokenCard(viewModel = viewModel)
-        }
-
-        item(key = "mcp_integration", contentType = "card") {
-            DashboardMcpCard(
-                viewModel = viewModel,
-                onShowHelp = onShowMcpHelp
-            )
-        }
-
-        item(key = "telemetry", contentType = "telemetry") {
-            DashboardTelemetrySection(viewModel = viewModel)
-        }
-
-        item(key = "logs_header", contentType = "header") {
-            DashboardLogsHeader(
-                logCount = logs.size,
-                onClear = onClearLogs
-            )
-        }
-
-        if (logs.isEmpty()) {
-            item(key = "logs_empty", contentType = "empty") {
-                DashboardEmptyLogsCard(viewModel = viewModel)
+                    // Planet Saturnus interaktif melayang di tengah
+                    SaturnHero(
+                        isOnline = isServerRunning,
+                        size = 210.dp,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(start = 34.dp)
+                    )
+                }
             }
-        } else {
+        }
+
+        // Konten Kartu Kaca Bawah yang berubah halus sesuai tab samping aktif
+        item(key = "section_content", contentType = "section_cards") {
+            AnimatedContent(
+                targetState = selectedSection,
+                transitionSpec = {
+                    if (reduceMotion) {
+                        fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                    } else {
+                        (fadeIn(tween(240)) + slideInVertically(tween(260)) { it / 16 }) togetherWith
+                            fadeOut(tween(150))
+                    }
+                },
+                label = "dashboard_section_switch"
+            ) { section ->
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    when (section) {
+                        0 -> {
+                            DashboardFloatingWindowCard(viewModel = viewModel)
+                            DashboardQuizAnalyzerCard(viewModel = viewModel)
+                            DashboardVoiceAssistantCard(viewModel = viewModel)
+                            DashboardAiEndpointCard(
+                                viewModel = viewModel,
+                                onOpenConfig = onOpenAiConfig
+                            )
+                        }
+                        1 -> {
+                            DashboardVoiceAssistantCard(viewModel = viewModel)
+                            DashboardQuizAnalyzerCard(viewModel = viewModel)
+                            DashboardFloatingWindowCard(viewModel = viewModel)
+                        }
+                        2 -> {
+                            DashboardAiEndpointCard(
+                                viewModel = viewModel,
+                                onOpenConfig = onOpenAiConfig
+                            )
+                            DashboardTokenCard(viewModel = viewModel)
+                            GlassCard(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onNavigateToTab(3) },
+                                cornerRadius = GlassRadius.Card
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Buka Asisten AI",
+                                            color = JarvisTextPrimary,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = "Mulai percakapan, proses berpikir, dan kontrol perangkat",
+                                            color = JarvisTextSecondary,
+                                            fontSize = 11.5.sp
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                        contentDescription = null,
+                                        tint = JarvisTextPrimary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                        else -> {
+                            DashboardThemeQuickCard(onOpenThemeSettings = onOpenThemeSettings)
+                            DashboardVersionBanner()
+                            DashboardCrashReportCard()
+                            DashboardSystemServicesCard(
+                                viewModel = viewModel,
+                                onRequestMediaProjection = onRequestMediaProjection
+                            )
+                            DashboardTokenCard(viewModel = viewModel)
+                            DashboardMcpCard(
+                                viewModel = viewModel,
+                                onShowHelp = onShowMcpHelp
+                            )
+                            DashboardTelemetrySection(viewModel = viewModel)
+                            DashboardLogsHeader(
+                                logCount = logs.size,
+                                onClear = onClearLogs
+                            )
+                            if (logs.isEmpty()) {
+                                DashboardEmptyLogsCard(viewModel = viewModel)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (selectedSection == 3 && logs.isNotEmpty()) {
             items(
                 items = logs,
                 key = { it.id },
@@ -216,10 +363,843 @@ fun JarvisDashboardScreen(
 }
 
 @Composable
+private fun VerticalDashboardSideRail(
+    tabs: List<Pair<String, String>>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val theme = LocalAndraTheme.current
+    val reduceMotion = rememberReduceMotion()
+    val rowHeight = 38.dp
+    val indicatorOffset by animateDpAsState(
+        targetValue = rowHeight * selectedIndex,
+        animationSpec = if (reduceMotion) tween(0) else spring(
+            dampingRatio = 0.72f,
+            stiffness = 380f
+        ),
+        label = "side_rail_indicator"
+    )
+
+    Box(modifier = modifier) {
+        // Garis rel vertikal tipis
+        Box(
+            modifier = Modifier
+                .width(1.5.dp)
+                .height(rowHeight * tabs.size)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.14f))
+        )
+        // Indikator putih aktif yang meluncur spring
+        Box(
+            modifier = Modifier
+                .offset(y = indicatorOffset + 6.dp)
+                .width(2.5.dp)
+                .height(rowHeight - 12.dp)
+                .clip(CircleShape)
+                .background(theme.accent)
+        )
+        Column(modifier = Modifier.padding(start = 10.dp)) {
+            tabs.forEachIndexed { index, (num, label) ->
+                val isSelected = index == selectedIndex
+                Row(
+                    modifier = Modifier
+                        .height(rowHeight)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { onSelect(index) }
+                        .padding(end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = num,
+                        color = if (isSelected) theme.accent else JarvisTextTertiary,
+                        fontSize = 9.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                    )
+                    Text(
+                        text = label,
+                        color = if (isSelected) JarvisTextPrimary else JarvisTextSecondary.copy(alpha = 0.65f),
+                        fontSize = 11.5.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DashboardThemeQuickCard(onOpenThemeSettings: () -> Unit) {
+    val cfg by ThemeSettingsStore.config.collectAsStateWithLifecycle()
+    val presetName = remember(cfg.presetId) {
+        if (cfg.presetId == "custom") "Kustom" else AndraThemePresets.byId(cfg.presetId).name
+    }
+
+    GlassCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpenThemeSettings),
+        cornerRadius = GlassRadius.Card
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            DashboardIconBox(icon = Icons.Default.Palette)
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Tema & Tampilan",
+                    color = JarvisTextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "$presetName · Kaca ${(cfg.glassOpacity * 100).toInt()}% · Cahaya ${cfg.lightLevel.label}",
+                    color = JarvisTextSecondary,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            SlateSecondaryButton(
+                text = "Atur",
+                onClick = onOpenThemeSettings,
+                height = 34.dp
+            )
+        }
+    }
+}
+
+@Composable
+private fun DashboardWorkspaceHero(
+    viewModel: JarvisViewModel,
+    onRequestMediaProjection: () -> Unit,
+    onNavigateToTab: (Int) -> Unit,
+    onOpenAiConfig: (freeTab: Boolean, presetId: String?) -> Unit
+) {
+    val context = LocalContext.current
+    val isServerRunning by viewModel.isServerRunning.collectAsStateWithLifecycle()
+    val port by viewModel.port.collectAsStateWithLifecycle()
+    val isAccessConnected by viewModel.isAccessibilityConnected.collectAsStateWithLifecycle()
+    val isMediaProjActive by viewModel.isMediaProjectionActive.collectAsStateWithLifecycle()
+    val aiConfig by viewModel.aiConfig.collectAsStateWithLifecycle()
+    val currentSession by viewModel.currentSession.collectAsStateWithLifecycle()
+    val chatMessages by viewModel.chatMessages.collectAsStateWithLifecycle()
+    val tools by ToolManager.tools.collectAsStateWithLifecycle()
+    val permissionMode by ToolManager.permissionMode.collectAsStateWithLifecycle()
+    val mcpServers by McpClientManager.servers.collectAsStateWithLifecycle()
+    val vmStatus by VirtualComputerManager.status.collectAsStateWithLifecycle()
+
+    val aiKeyReady = aiConfig.apiKey.isNotBlank()
+    val readyCount = (if (isServerRunning) 1 else 0) +
+        (if (isAccessConnected) 1 else 0) +
+        (if (isMediaProjActive) 1 else 0) +
+        (if (aiKeyReady) 1 else 0)
+
+    val enabledToolsCount = remember(tools) { tools.count { it.isEnabled } }
+    val totalToolsCount = tools.size.coerceAtLeast(1)
+    val toolsFraction = (enabledToolsCount.toFloat() / totalToolsCount.toFloat()).coerceIn(0.18f, 1f)
+    val connectedMcpCount = remember(mcpServers) {
+        mcpServers.count { it.state == McpConnectionState.CONNECTED }
+    }
+    val vmRunning = vmStatus.state == VmState.RUNNING
+
+    val primaryAbi = remember {
+        Build.SUPPORTED_ABIS.firstOrNull()?.uppercase(Locale.US) ?: "ARM64-V8A"
+    }
+
+    val permShortLabel = when (permissionMode) {
+        AiPermissionMode.FULL_ACCESS -> "Full Access"
+        AiPermissionMode.LOW_RISK -> "Safe Mode"
+        AiPermissionMode.SANDBOXED -> "Sandboxed"
+        AiPermissionMode.CUSTOM -> "Custom Guard"
+    }
+
+    val cyclePermissionMode = remember(context, permissionMode) {
+        {
+            val next = when (permissionMode) {
+                AiPermissionMode.FULL_ACCESS -> AiPermissionMode.LOW_RISK
+                AiPermissionMode.LOW_RISK -> AiPermissionMode.SANDBOXED
+                AiPermissionMode.SANDBOXED -> AiPermissionMode.FULL_ACCESS
+                AiPermissionMode.CUSTOM -> AiPermissionMode.FULL_ACCESS
+            }
+            ToolManager.setPermissionMode(next)
+            val label = when (next) {
+                AiPermissionMode.FULL_ACCESS -> "Akses Penuh"
+                AiPermissionMode.LOW_RISK -> "Mode Aman (Terbatas)"
+                AiPermissionMode.SANDBOXED -> "Mode Sandbox"
+                AiPermissionMode.CUSTOM -> "Izin Kustom"
+            }
+            Toast.makeText(context, "Mode izin AI: $label", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        // 1. Segmented Readiness Ring + 2 Stacked Floating Ceramic Status Pills
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp, bottom = 2.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 18.dp)
+            ) {
+                ReadinessDialRing(
+                    readyCount = readyCount,
+                    totalCount = 4
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 10.dp),
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Pill 1: Bridge Online / Offline (tap untuk menyalakan / mematikan server)
+                val bridgeInteraction = remember { MutableInteractionSource() }
+                val bridgeScale by rememberPressScale(bridgeInteraction, pressedScale = 0.95f)
+                Row(
+                    modifier = Modifier
+                        .pressScale(bridgeScale)
+                        .shadow(
+                            elevation = 8.dp,
+                            shape = RoundedCornerShape(999.dp),
+                            ambientColor = GlassShadowSoft,
+                            spotColor = GlassShadowSoft
+                        )
+                        .clip(RoundedCornerShape(999.dp))
+                        .specularGlass(
+                            cornerRadius = 999.dp,
+                            fillColor = JarvisSurfaceElevated,
+                            active = isServerRunning
+                        )
+                        .clickable(
+                            interactionSource = bridgeInteraction,
+                            indication = null
+                        ) { viewModel.toggleServer() }
+                        .padding(horizontal = 14.dp, vertical = 9.dp)
+                        .testTag("hero_bridge_status_pill"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(if (isServerRunning) JarvisEmerald else JarvisCyan)
+                    )
+                    Text(
+                        text = if (isServerRunning) "Bridge Online" else "Bridge Offline",
+                        color = JarvisTextPrimary,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1
+                    )
+                }
+
+                // Pill 2: Port & CPU ABI
+                Row(
+                    modifier = Modifier
+                        .shadow(
+                            elevation = 8.dp,
+                            shape = RoundedCornerShape(999.dp),
+                            ambientColor = GlassShadowSoft,
+                            spotColor = GlassShadowSoft
+                        )
+                        .clip(RoundedCornerShape(999.dp))
+                        .specularGlass(
+                            cornerRadius = 999.dp,
+                            fillColor = JarvisSurfaceElevated
+                        )
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Port $port · $primaryAbi",
+                        color = JarvisTextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        // 2. Interactive Shield Button + Frosted Progress Pill Track
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            CeramicCircleButton(
+                icon = Icons.Filled.Shield,
+                contentDescription = "Ubah mode izin AI",
+                tint = JarvisCyan,
+                onClick = cyclePermissionMode,
+                size = 48.dp,
+                iconSize = 20.dp
+            )
+
+            val trackInteraction = remember { MutableInteractionSource() }
+            val trackScale by rememberPressScale(trackInteraction, pressedScale = 0.98f)
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .pressScale(trackScale)
+                    .clip(CircleShape)
+                    .background(SliderTrackBg)
+                    .border(1.dp, JarvisBorder, CircleShape)
+                    .clickable(
+                        interactionSource = trackInteraction,
+                        indication = null
+                    ) { onNavigateToTab(4) }
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(toolsFraction)
+                        .padding(2.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(SliderFillStart, SliderFillEnd)
+                            )
+                        )
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = "${enabledToolsCount}x",
+                            color = JarvisTextPrimary,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = "Active AI Tools · $permShortLabel",
+                            color = JarvisTextPrimary.copy(alpha = 0.80f),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Icon(
+                        imageVector = Icons.Filled.Memory,
+                        contentDescription = null,
+                        tint = JarvisTextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+
+        // 3. Asymmetric 2-Column Ceramic Bento Grid
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(190.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Kiri: Kartu Primary Workspace (tinggi penuh)
+            val workspaceInteraction = remember { MutableInteractionSource() }
+            val workspaceScale by rememberPressScale(workspaceInteraction, pressedScale = 0.98f)
+            GlassCard(
+                modifier = Modifier
+                    .weight(1.12f)
+                    .fillMaxHeight()
+                    .pressScale(workspaceScale)
+                    .clickable(
+                        interactionSource = workspaceInteraction,
+                        indication = null
+                    ) { onNavigateToTab(3) },
+                containerColor = JarvisSurfaceElevated,
+                cornerRadius = GlassRadius.Card
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(IconBadgeSoftBlue),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.FolderOpen,
+                                contentDescription = null,
+                                tint = JarvisCyan,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.padding(top = 4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(if (aiKeyReady) JarvisEmerald else JarvisTextSecondary)
+                            )
+                            Text(
+                                text = if (aiKeyReady) "Online" else "Local",
+                                color = JarvisTextSecondary,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            text = "PRIMARY WORKSPACE",
+                            color = JarvisTextSecondary,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = 0.9.sp,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = currentSession?.title?.ifBlank { "Andra Session" } ?: "Andra Session",
+                            color = JarvisTextPrimary,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = aiConfig.modelName.ifBlank { aiConfig.providerLabel },
+                            color = JarvisTextSecondary,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Chat & Plan · ${chatMessages.size} msg",
+                            color = JarvisCyan,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(JarvisCyan),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = "Buka AI Chat",
+                                tint = JarvisOnPrimary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Kanan: 2 Kartu Statistik Keramik Bertumpuk
+            Column(
+                modifier = Modifier
+                    .weight(0.88f)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                BentoStatCard(
+                    icon = Icons.Filled.Build,
+                    count = tools.size.toString(),
+                    title = "AI Tools",
+                    subtitle = "$enabledToolsCount tools ready",
+                    onClick = { onNavigateToTab(4) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                )
+
+                BentoStatCard(
+                    icon = Icons.Filled.VerifiedUser,
+                    count = connectedMcpCount.toString(),
+                    title = "MCP & Guards",
+                    subtitle = permShortLabel,
+                    onClick = { onNavigateToTab(1) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                )
+            }
+        }
+
+        // 4. Clean Flat Grouped List: System Runtimes (hairline dividers, tanpa kotak berat)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp)
+        ) {
+            Text(
+                text = "System Runtimes",
+                color = JarvisTextPrimary,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = (-0.2).sp
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "Ketuk runtime untuk mengaktifkan atau memeriksa status layanan",
+                color = JarvisTextSecondary,
+                fontSize = 12.sp
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+
+            RuntimeFlatRow(
+                icon = Icons.Filled.Terminal,
+                title = "Local HTTP Loopback Bridge",
+                subtitle = "HTTP · 127.0.0.1:$port · Ketuk untuk ${if (isServerRunning) "hentikan" else "nyalakan"} bridge.",
+                online = isServerRunning,
+                onClick = { viewModel.toggleServer() }
+            )
+            HorizontalDivider(color = GlassDivider, thickness = 0.8.dp)
+
+            RuntimeFlatRow(
+                icon = Icons.Filled.TouchApp,
+                title = "Accessibility Gesture Engine",
+                subtitle = "UI Tree · ${if (isAccessConnected) "Terhubung & siap kendali layar penuh." else "Ketuk untuk aktifkan di Pengaturan Aksesibilitas."}",
+                online = isAccessConnected,
+                onClick = {
+                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                }
+            )
+            HorizontalDivider(color = GlassDivider, thickness = 0.8.dp)
+
+            RuntimeFlatRow(
+                icon = Icons.Filled.ScreenshotMonitor,
+                title = "Screen Capture & Vision",
+                subtitle = "Vision · ${if (isMediaProjActive) "MediaProjection aktif untuk analisis layar real-time." else "Ketuk untuk izin tangkapan layar AI."}",
+                online = isMediaProjActive,
+                onClick = onRequestMediaProjection
+            )
+            HorizontalDivider(color = GlassDivider, thickness = 0.8.dp)
+
+            RuntimeFlatRow(
+                icon = Icons.Filled.Computer,
+                title = "Linux VM (${vmStatus.distro.displayName})",
+                subtitle = "Sandbox · noVNC :${vmStatus.novncPort} · Ketuk untuk buka ruang Komputer Virtual.",
+                online = vmRunning,
+                onClick = { onNavigateToTab(1) }
+            )
+            HorizontalDivider(color = GlassDivider, thickness = 0.8.dp)
+
+            RuntimeFlatRow(
+                icon = Icons.Filled.Hub,
+                title = "MCP & AI Endpoint (${aiConfig.providerLabel})",
+                subtitle = "API · ${aiConfig.modelName.ifBlank { "Belum diatur" }} · $connectedMcpCount/${mcpServers.size} MCP aktif.",
+                online = aiKeyReady || connectedMcpCount > 0,
+                onClick = { onOpenAiConfig(false, null) }
+            )
+            HorizontalDivider(color = GlassDivider, thickness = 0.8.dp)
+
+            RuntimeFlatRow(
+                icon = Icons.Filled.Code,
+                title = "Termux Loopback Shell",
+                subtitle = "CLI · Buka panel integrasi Termux & manajemen skrip lokal.",
+                online = isServerRunning,
+                onClick = { onNavigateToTab(2) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReadinessDialRing(
+    readyCount: Int,
+    totalCount: Int
+) {
+    val activeSegments = ((readyCount.toFloat() / totalCount.coerceAtLeast(1).toFloat()) * 8f)
+        .toInt()
+        .coerceIn(0, 8)
+
+    Box(
+        modifier = Modifier
+            .size(174.dp)
+            .shadow(
+                elevation = 10.dp,
+                shape = CircleShape,
+                ambientColor = GlassShadowSoft,
+                spotColor = GlassShadowSoft
+            )
+            .clip(CircleShape)
+            .background(DialHaloFill),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val outerTickRadius = size.minDimension * 0.435f
+            val arcRadius = size.minDimension * 0.365f
+            val innerRecessRadius = size.minDimension * 0.275f
+
+            // 1. 24 titik halus di lingkar luar dial
+            val tickCount = 24
+            val tickDotRadius = 1.6.dp.toPx()
+            for (i in 0 until tickCount) {
+                val angleRad = (i * (360.0 / tickCount) - 90.0) * PI / 180.0
+                val x = center.x + (outerTickRadius * cos(angleRad)).toFloat()
+                val y = center.y + (outerTickRadius * sin(angleRad)).toFloat()
+                drawCircle(
+                    color = DialTickDot,
+                    radius = tickDotRadius,
+                    center = Offset(x, y)
+                )
+            }
+
+            // 2. 8 segmen busur kesiapan sistem (hijau zamrud aktif / abu lembut tidak aktif)
+            val segmentCount = 8
+            val gapDeg = 11f
+            val sweepDeg = (360f / segmentCount) - gapDeg
+            val strokePx = 3.2.dp.toPx()
+            val arcTopLeft = Offset(center.x - arcRadius, center.y - arcRadius)
+            val arcSize = Size(arcRadius * 2f, arcRadius * 2f)
+
+            for (i in 0 until segmentCount) {
+                val startAngle = -90f + i * (360f / segmentCount) + gapDeg / 2f
+                val isLit = if (readyCount == 0) false else i < activeSegments
+                drawArc(
+                    color = if (isLit) JarvisEmerald else DialTrackBg,
+                    startAngle = startAngle,
+                    sweepAngle = sweepDeg,
+                    useCenter = false,
+                    topLeft = arcTopLeft,
+                    size = arcSize,
+                    style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                )
+            }
+
+            // 3. Lingkaran dalam cekung lembut (soft recessed ceramic dial)
+            drawCircle(
+                color = DialInnerRecess,
+                radius = innerRecessRadius,
+                center = center
+            )
+
+            // 4. 4 titik kompas diagonal di tepi lingkaran dalam
+            val compassDotRadius = 2.dp.toPx()
+            val compassAngles = floatArrayOf(45f, 135f, 225f, 315f)
+            for (deg in compassAngles) {
+                val rad = deg * PI / 180.0
+                val x = center.x + (innerRecessRadius * cos(rad)).toFloat()
+                val y = center.y + (innerRecessRadius * sin(rad)).toFloat()
+                drawCircle(
+                    color = JarvisTextTertiary,
+                    radius = compassDotRadius,
+                    center = Offset(x, y)
+                )
+            }
+        }
+
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = "$readyCount/$totalCount",
+                color = JarvisTextPrimary,
+                fontSize = 31.sp,
+                fontWeight = FontWeight.Normal,
+                letterSpacing = (-0.6).sp
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "SYSTEMS READY",
+                color = JarvisTextSecondary,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 0.8.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun BentoStatCard(
+    icon: ImageVector,
+    count: String,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val scale by rememberPressScale(interaction, pressedScale = 0.96f)
+    GlassCard(
+        modifier = modifier
+            .pressScale(scale)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick
+            ),
+        containerColor = JarvisSurfaceElevated,
+        cornerRadius = GlassRadius.Card
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 15.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = JarvisTextPrimary.copy(alpha = 0.82f),
+                    modifier = Modifier.size(19.dp)
+                )
+                Text(
+                    text = count,
+                    color = JarvisTextPrimary,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+            Column {
+                Text(
+                    text = title,
+                    color = JarvisTextPrimary,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    color = JarvisTextSecondary,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RuntimeFlatRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    online: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = JarvisTextPrimary.copy(alpha = 0.78f),
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = JarvisTextPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                color = JarvisTextSecondary,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(modifier = Modifier.width(10.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(if (online) JarvisEmerald else JarvisTextSecondary.copy(alpha = 0.7f))
+            )
+            Text(
+                text = if (online) "Online" else "Offline",
+                color = if (online) JarvisEmerald else JarvisTextSecondary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
+}
+
+@Composable
 private fun DashboardFloatingWindowCard(viewModel: JarvisViewModel) {
     val context = LocalContext.current
-    val voiceOverlayOn by viewModel.voiceOverlayEnabled.collectAsState()
-    val taskOverlayOn by viewModel.taskOverlayEnabled.collectAsState()
+    val voiceOverlayOn by viewModel.voiceOverlayEnabled.collectAsStateWithLifecycle()
+    val taskOverlayOn by viewModel.taskOverlayEnabled.collectAsStateWithLifecycle()
     val appSwitchColors = rememberAppSwitchColors()
     val resumeTick = rememberResumeTick()
 
@@ -237,9 +1217,9 @@ private fun DashboardFloatingWindowCard(viewModel: JarvisViewModel) {
         modifier = Modifier
             .fillMaxWidth()
             .testTag("floating_window_card"),
-        colors = CardDefaults.cardColors(containerColor = JarvisSurface),
+        colors = CardDefaults.cardColors(containerColor = GlassSurfaceTint),
         border = CardBorder,
-        shape = RoundedCornerShape(14.dp)
+        shape = RoundedCornerShape(GlassRadius.Card)
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -433,7 +1413,7 @@ private fun DashboardQuizAnalyzerCard(viewModel: JarvisViewModel) {
         modifier = Modifier
             .fillMaxWidth()
             .testTag("quiz_analyzer_card"),
-        colors = CardDefaults.cardColors(containerColor = JarvisSurface),
+        colors = CardDefaults.cardColors(containerColor = GlassSurfaceTint),
         border = CardBorder,
         shape = RoundedCornerShape(14.dp)
     ) {
@@ -511,7 +1491,7 @@ private fun DashboardVoiceAssistantCard(viewModel: JarvisViewModel) {
             .fillMaxWidth()
             .testTag("background_voice_assistant_card"),
         shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = JarvisSurface),
+        colors = CardDefaults.cardColors(containerColor = GlassSurfaceTint),
         border = CardBorder
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -741,7 +1721,7 @@ private fun DashboardAiEndpointCard(
             .fillMaxWidth()
             .testTag("ai_endpoint_config_card"),
         shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = JarvisSurface),
+        colors = CardDefaults.cardColors(containerColor = GlassSurfaceTint),
         border = CardBorder
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -939,29 +1919,26 @@ private fun DashboardSystemServicesCard(
     val port by viewModel.port.collectAsState()
 
     var isStorageGranted by remember { mutableStateOf(false) }
-    var isShizukuInstalled by remember { mutableStateOf(false) }
-    var shizukuStatus by remember { mutableStateOf("Memeriksa status Shizuku…") }
+    val shizukuSnap by com.example.service.AdbShizukuManager.shizukuState.collectAsStateWithLifecycle()
+    var showShizukuDiag by remember { mutableStateOf(false) }
+    var shizukuActionHint by remember { mutableStateOf<String?>(null) }
 
     // Jalankan IPC & pengecekan PackageManager/Shizuku di background thread (Dispatchers.IO)
     LaunchedEffect(resumeTick) {
-        val (storage, installed, status) = withContext(Dispatchers.IO) {
-            Triple(
-                com.example.service.AdbShizukuManager.isManageStorageGranted(),
-                com.example.service.AdbShizukuManager.isShizukuInstalled(context),
-                com.example.service.AdbShizukuManager.diagnose()
-            )
+        isStorageGranted = withContext(Dispatchers.IO) {
+            com.example.service.AdbShizukuManager.initShizukuListeners(context)
+            com.example.service.AdbShizukuManager.isManageStorageGranted()
         }
-        isStorageGranted = storage
-        isShizukuInstalled = installed
-        shizukuStatus = status
     }
+    val isShizukuInstalled = shizukuSnap.installed
+    val shizukuStatus = shizukuActionHint ?: shizukuSnap.summary
 
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("status_overview_card"),
         shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = JarvisSurface),
+        colors = CardDefaults.cardColors(containerColor = GlassSurfaceTint),
         border = CardBorder
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -1032,29 +2009,75 @@ private fun DashboardSystemServicesCard(
             ServiceRow(
                 title = "Shizuku ADB Connector",
                 subtitle = if (isShizukuInstalled) shizukuStatus else "Shizuku belum terpasang (tap untuk buka/instal)",
-                isActive = shizukuStatus.startsWith("Terhubung"),
+                isActive = shizukuSnap.binderAlive && shizukuSnap.permissionGranted,
                 actionLabel = when {
                     !isShizukuInstalled -> "Install"
-                    shizukuStatus.startsWith("Terhubung") -> "Cek ulang"
+                    shizukuSnap.binderAlive && shizukuSnap.permissionGranted -> "Cek ulang"
                     else -> "Sambungkan"
                 },
                 onAction = {
                     if (!isShizukuInstalled) {
                         com.example.service.AdbShizukuManager.openShizukuManager(context)
                     } else {
-                        shizukuStatus = "Menghubungkan ke Shizuku…"
+                        shizukuActionHint = "Menghubungkan ke Shizuku…"
                         scope.launch {
-                            val nextStatus = withContext(Dispatchers.IO) {
-                                val ok = com.example.service.AdbShizukuManager.requestPermissionIfDenied()
-                                if (ok) com.example.service.AdbShizukuManager.diagnose()
-                                else "Menunggu izin - pilih Izinkan di dialog Shizuku, lalu tap Cek ulang"
+                            val (_, msg) = withContext(Dispatchers.IO) {
+                                com.example.service.AdbShizukuManager.requestPermissionWithStatus(context)
                             }
-                            shizukuStatus = nextStatus
+                            shizukuActionHint = msg
                         }
                     }
                 }
             )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(
+                    onClick = { showShizukuDiag = true },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text("Diagnostik Shizuku", fontSize = 11.sp, color = JarvisCyan, fontWeight = FontWeight.Medium)
+                }
+            }
         }
+    }
+
+    if (showShizukuDiag) {
+        val diagText by produceState(initialValue = "Membaca diagnostik Shizuku…", showShizukuDiag) {
+            value = withContext(Dispatchers.IO) {
+                com.example.service.AdbShizukuManager.getDiagnosticDetails(context)
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { showShizukuDiag = false },
+            containerColor = JarvisSurface,
+            shape = RoundedCornerShape(GlassRadius.Card),
+            title = {
+                Text("Diagnostik Shizuku", style = MaterialTheme.typography.titleMedium, color = JarvisTextPrimary)
+            },
+            text = {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = GlassCodeCanvas,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = diagText,
+                        color = GlassCodeText,
+                        fontSize = 11.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        lineHeight = 17.sp,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showShizukuDiag = false }) {
+                    Text("Tutup", color = JarvisCyan, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        )
     }
 }
 
@@ -1069,7 +2092,7 @@ private fun DashboardTokenCard(viewModel: JarvisViewModel) {
             .fillMaxWidth()
             .testTag("token_credentials_card"),
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = JarvisSurface),
+        colors = CardDefaults.cardColors(containerColor = GlassSurfaceTint),
         border = CardBorder
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1175,6 +2198,23 @@ private fun DashboardMcpCard(
     val tunnelUrl by TunnelManager.tunnelUrl.collectAsState()
     val tunnelStatus by TunnelManager.tunnelStatus.collectAsState()
     val isTunnelStarting by TunnelManager.isTunnelStarting.collectAsState()
+    val tunnelConfig by TunnelConfigStore.config.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        TunnelConfigStore.init(context)
+    }
+
+    var permanentUrlInput by remember(tunnelConfig.permanentTunnelUrl) {
+        mutableStateOf(tunnelConfig.permanentTunnelUrl)
+    }
+    var syncSecretInput by remember(tunnelConfig.permanentSyncSecret) {
+        mutableStateOf(tunnelConfig.permanentSyncSecret)
+    }
+    var autoSyncEnabled by remember(tunnelConfig.autoSyncToProxy) {
+        mutableStateOf(tunnelConfig.autoSyncToProxy)
+    }
+    var secretVisible by remember { mutableStateOf(false) }
+    var showVercelGuide by remember { mutableStateOf(false) }
 
     val deviceIp by produceState<String?>(initialValue = null) {
         value = withContext(Dispatchers.IO) {
@@ -1187,7 +2227,7 @@ private fun DashboardMcpCard(
             .fillMaxWidth()
             .testTag("mcp_card"),
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = JarvisSurface),
+        colors = CardDefaults.cardColors(containerColor = GlassSurfaceTint),
         border = CardBorder
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1358,57 +2398,341 @@ private fun DashboardMcpCard(
 
             HorizontalDivider(color = JarvisBorder.copy(alpha = 0.4f))
 
-            Text(
-                text = "METODE 2 — TUNNEL HTTPS (CHATGPT / CLAUDE CLOUD)",
-                color = AuroraViolet,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.sp
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "METODE 2 — TUNNEL HTTPS",
+                    color = AuroraViolet,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp
+                )
+                val badgeText = when {
+                    isTunnelStarting -> "Menjalankan..."
+                    tunnelConfig.mode == TunnelMode.PERMANENT_PROXY && tunnelConfig.lastSyncStatus == "syncing" -> "Menyinkronkan..."
+                    tunnelConfig.mode == TunnelMode.PERMANENT_PROXY && tunnelConfig.lastSyncStatus == "synced" -> "Aktif (OAuth Ready)"
+                    tunnelConfig.mode == TunnelMode.PERMANENT_PROXY && tunnelConfig.lastSyncStatus == "error" -> "Error Sync"
+                    tunnelUrl != null -> "Aktif"
+                    else -> "Idle"
+                }
+                val badgeColor = when {
+                    tunnelConfig.mode == TunnelMode.PERMANENT_PROXY && tunnelConfig.lastSyncStatus == "error" -> JarvisRed
+                    tunnelConfig.lastSyncStatus == "synced" || (tunnelConfig.mode == TunnelMode.CLOUDFLARE_QUICK && tunnelUrl != null) -> JarvisEmerald
+                    isTunnelStarting || tunnelConfig.lastSyncStatus == "syncing" -> JarvisAmber
+                    else -> JarvisTextSecondary
+                }
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = badgeColor.copy(alpha = 0.14f)
+                ) {
+                    Text(
+                        text = badgeText,
+                        color = badgeColor,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            // Segmented Control (sliding glass pill): Cloudflare (Quick) vs Permanent URL (OAuth)
+            LiquidSegmentedControl(
+                options = listOf("Cloudflare (Quick)", "Permanent (OAuth)"),
+                selectedIndex = if (tunnelConfig.mode == TunnelMode.CLOUDFLARE_QUICK) 0 else 1,
+                onSelect = { idx ->
+                    val mode = if (idx == 0) TunnelMode.CLOUDFLARE_QUICK else TunnelMode.PERMANENT_PROXY
+                    TunnelConfigStore.setMode(context, mode)
+                },
+                height = 36.dp
             )
-            Text(
-                text = "Menjalankan tunnel (cloudflared) di Termux langsung dari sini. URL publik HTTPS muncul otomatis — tinggal daftarkan ke AI cloud.",
-                color = JarvisTextSecondary,
-                fontSize = 10.sp,
-                lineHeight = 14.sp
-            )
+
+            if (tunnelConfig.mode == TunnelMode.CLOUDFLARE_QUICK) {
+                Text(
+                    text = "Menjalankan cloudflared di Termux dan menghasilkan URL acak https://*.trycloudflare.com/mcp.",
+                    color = JarvisTextSecondary,
+                    fontSize = 10.sp,
+                    lineHeight = 14.sp
+                )
+            } else {
+                Text(
+                    text = "Satu URL HTTPS permanen (Vercel Proxy + Upstash Redis / Named Tunnel / Tailscale Funnel) dengan OAuth 2.0 passthrough.",
+                    color = JarvisTextSecondary,
+                    fontSize = 10.sp,
+                    lineHeight = 14.sp
+                )
+
+                OutlinedTextField(
+                    value = permanentUrlInput,
+                    onValueChange = { permanentUrlInput = it },
+                    label = { Text("Permanent Tunnel URL", fontSize = 11.sp) },
+                    placeholder = { Text("https://andra-mcp.vercel.app", fontSize = 11.sp) },
+                    supportingText = {
+                        Text(
+                            "Ubah URL ini kapan saja jika ingin pindah hosting/proxy tunnel.",
+                            fontSize = 9.5.sp,
+                            color = JarvisTextSecondary
+                        )
+                    },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("permanent_tunnel_url_input"),
+                    textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                )
+
+                val previewBase = permanentUrlInput.trim().trimEnd('/').removeSuffix("/mcp").trimEnd('/')
+                if (previewBase.startsWith("https://", ignoreCase = true) && previewBase.length > 8) {
+                    val previewMcp = "$previewBase/mcp"
+                    EndpointRow(
+                        label = "Endpoint MCP Permanen",
+                        url = previewMcp,
+                        urlColor = AuroraViolet,
+                        onCopy = {
+                            copyToClipboard(context, "Permanent MCP URL", previewMcp)
+                            Toast.makeText(context, "URL MCP permanen dicopy!", Toast.LENGTH_SHORT).show()
+                        }
+                    )
+                }
+
+                OutlinedTextField(
+                    value = syncSecretInput,
+                    onValueChange = { syncSecretInput = it },
+                    label = { Text("Sync Secret (X-Sync-Secret)", fontSize = 11.sp) },
+                    placeholder = { Text("Sama dengan env SYNC_SECRET di Vercel", fontSize = 11.sp) },
+                    singleLine = true,
+                    visualTransformation = if (secretVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { secretVisible = !secretVisible }) {
+                            Icon(
+                                imageVector = if (secretVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (secretVisible) "Sembunyikan secret" else "Tampilkan secret",
+                                tint = JarvisTextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("permanent_sync_secret_input"),
+                    textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TextButton(
+                        onClick = {
+                            val generated = UUID.randomUUID().toString().replace("-", "")
+                            syncSecretInput = generated
+                            TunnelConfigStore.savePermanentSettings(context, permanentUrlInput, generated, autoSyncEnabled)
+                            copyToClipboard(context, "SYNC_SECRET", generated)
+                            Toast.makeText(context, "Secret acak dibuat & disalin — tempel ke env SYNC_SECRET di Vercel!", Toast.LENGTH_LONG).show()
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Icon(Icons.Default.Key, contentDescription = null, tint = AuroraViolet, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Buat Secret Acak", fontSize = 10.5.sp, color = AuroraViolet, fontWeight = FontWeight.Medium)
+                    }
+                    TextButton(
+                        onClick = { showVercelGuide = !showVercelGuide },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = null, tint = JarvisTextSecondary, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            if (showVercelGuide) "Tutup Panduan Vercel" else "Cara Buat di Vercel",
+                            fontSize = 10.5.sp,
+                            color = JarvisTextSecondary,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+
+                if (showVercelGuide) {
+                    val vercelGuideText = """
+                        Cara Membuat Tunnel Permanen di Vercel:
+                        1. Unduh Andrapk ZIP, lalu ambil folder: andra-mcp-proxy
+                        2. Push folder andra-mcp-proxy ke repo GitHub baru (root repo berisi package.json, vercel.json, dan folder api/).
+                        3. Buka vercel.com -> Add New Project -> Import repo tadi.
+                        4. Setelah project dibuat, buka tab Storage / Marketplace -> tambahkan Upstash Redis (otomatis mengisi KV_REST_API_URL & KV_REST_API_TOKEN).
+                        5. Buka Settings -> Environment Variables -> tambah:
+                           SYNC_SECRET = <paste secret acak dari tombol "Buat Secret Acak">
+                        6. Redeploy project Vercel lalu salin domainnya (contoh: https://andra-mcp.vercel.app).
+                        7. Tempel domain itu di kolom "Permanent Tunnel URL" di atas, pastikan Sync Secret sama, lalu tekan "Start Tunnel".
+                        8. Cek status: buka <URL-Vercel>/health (harus hasUpstream: true).
+                        9. Daftarkan <URL-Vercel>/mcp sekali saja di ChatGPT / Claude / Gemini.
+                    """.trimIndent()
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = JarvisSurfaceVariant,
+                        border = BorderStroke(1.dp, AuroraViolet.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Panduan Setup Tunnel Vercel",
+                                    color = AuroraViolet,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                TextButton(
+                                    onClick = {
+                                        copyToClipboard(context, "Panduan Vercel Tunnel", vercelGuideText)
+                                        Toast.makeText(context, "Panduan Vercel disalin!", Toast.LENGTH_SHORT).show()
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                ) {
+                                    Text("Salin Panduan", fontSize = 10.sp, color = AuroraViolet)
+                                }
+                            }
+                            Text(
+                                text = vercelGuideText.lines().drop(1).joinToString("\n"),
+                                color = JarvisTextSecondary,
+                                fontSize = 10.sp,
+                                lineHeight = 14.5.sp
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Auto-sync URL Cloudflare ke Proxy",
+                            color = JarvisTextPrimary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            if (autoSyncEnabled)
+                                "Aktif: kirim POST /api/register otomatis saat cloudflared siap"
+                            else
+                                "Mati: lewati auto-register (untuk Named Tunnel / Tailscale Funnel)",
+                            color = JarvisTextSecondary,
+                            fontSize = 9.5.sp,
+                            lineHeight = 13.sp
+                        )
+                    }
+                    Switch(
+                        checked = autoSyncEnabled,
+                        onCheckedChange = { checked ->
+                            autoSyncEnabled = checked
+                            TunnelConfigStore.savePermanentSettings(context, permanentUrlInput, syncSecretInput, checked)
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = JarvisBackground,
+                            checkedTrackColor = AuroraViolet,
+                            uncheckedThumbColor = JarvisTextSecondary,
+                            uncheckedTrackColor = JarvisSurfaceHighlight
+                        )
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            val saved = TunnelManager.savePermanentAndSyncIfActive(
+                                context = context,
+                                permanentUrl = permanentUrlInput,
+                                syncSecret = syncSecretInput,
+                                autoSyncToProxy = autoSyncEnabled
+                            )
+                            val msg = if (saved.isValidPermanentUrl()) {
+                                "Konfigurasi disimpan: ${saved.normalizedPermanentBaseUrl()}"
+                            } else {
+                                "Disimpan (pastikan URL diawali https://)"
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.weight(1f),
+                        border = BorderStroke(1.dp, AuroraViolet.copy(alpha = 0.5f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = AuroraViolet),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text("Simpan & Sinkronkan", fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    }
+                    if (tunnelConfig.lastSyncStatus == "error") {
+                        OutlinedButton(
+                            onClick = {
+                                TunnelConfigStore.savePermanentSettings(context, permanentUrlInput, syncSecretInput, autoSyncEnabled)
+                                TunnelManager.retrySync(context)
+                            },
+                            border = BorderStroke(1.dp, JarvisRed.copy(alpha = 0.5f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = JarvisRed),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text("Coba Sync", fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+            }
 
             if (tunnelUrl != null) {
                 EndpointRow(
-                    label = "URL Tunnel (ChatGPT/Claude)",
+                    label = if (tunnelConfig.mode == TunnelMode.PERMANENT_PROXY)
+                        "Upstream Cloudflare Aktif"
+                    else
+                        "URL Tunnel (ChatGPT/Claude)",
                     url = TunnelManager.buildMcpTunnelUrl(tunnelUrl ?: ""),
-                    urlColor = AuroraViolet,
+                    urlColor = if (tunnelConfig.mode == TunnelMode.PERMANENT_PROXY) JarvisEmerald else AuroraViolet,
                     onCopy = {
-                        copyToClipboard(context, "MCP Tunnel URL", TunnelManager.buildMcpTunnelUrl(tunnelUrl ?: ""))
-                        Toast.makeText(context, "URL tunnel dicopy — daftarkan di ChatGPT/Claude!", Toast.LENGTH_LONG).show()
+                        val copyTarget = TunnelManager.buildMcpTunnelUrl(tunnelUrl ?: "")
+                        copyToClipboard(context, "MCP Tunnel URL", copyTarget)
+                        Toast.makeText(context, "URL tunnel dicopy!", Toast.LENGTH_LONG).show()
                     }
                 )
+            }
+
+            val statusDetail = if (tunnelConfig.mode == TunnelMode.PERMANENT_PROXY && tunnelConfig.lastSyncMessage.isNotBlank()) {
+                "$tunnelStatus · ${tunnelConfig.lastSyncMessage}"
             } else {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = JarvisSurfaceVariant.copy(alpha = 0.6f),
-                    border = BorderStroke(0.8.dp, JarvisBorder),
-                    modifier = Modifier.fillMaxWidth()
+                tunnelStatus
+            }
+
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = JarvisSurfaceVariant.copy(alpha = 0.6f),
+                border = BorderStroke(0.8.dp, JarvisBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (isTunnelStarting) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(14.dp),
-                                strokeWidth = 2.dp,
-                                color = AuroraViolet
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                        }
-                        Text(
-                            tunnelStatus,
-                            color = JarvisTextSecondary,
-                            fontSize = 10.5.sp,
-                            lineHeight = 14.sp,
-                            modifier = Modifier.weight(1f)
+                    if (isTunnelStarting || tunnelConfig.lastSyncStatus == "syncing") {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = AuroraViolet
                         )
+                        Spacer(modifier = Modifier.width(8.dp))
                     }
+                    Text(
+                        statusDetail,
+                        color = if (tunnelConfig.lastSyncStatus == "error" && tunnelConfig.mode == TunnelMode.PERMANENT_PROXY) JarvisRed else JarvisTextSecondary,
+                        fontSize = 10.5.sp,
+                        lineHeight = 14.sp,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
 
@@ -1416,6 +2740,14 @@ private fun DashboardMcpCard(
                 if (tunnelUrl == null) {
                     Button(
                         onClick = {
+                            if (tunnelConfig.mode == TunnelMode.PERMANENT_PROXY) {
+                                TunnelConfigStore.savePermanentSettings(
+                                    context,
+                                    permanentUrlInput,
+                                    syncSecretInput,
+                                    autoSyncEnabled
+                                )
+                            }
                             val res = TunnelManager.startTunnel(context, port)
                             Toast.makeText(
                                 context,
@@ -1432,7 +2764,7 @@ private fun DashboardMcpCard(
                         Icon(Icons.Default.RocketLaunch, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            if (isTunnelStarting) "Menjalankan…" else "Jalankan Tunnel",
+                            if (isTunnelStarting) "Menjalankan..." else "Start Tunnel",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -1440,8 +2772,13 @@ private fun DashboardMcpCard(
                 } else {
                     Button(
                         onClick = {
+                            val openTarget = if (tunnelConfig.mode == TunnelMode.PERMANENT_PROXY && tunnelConfig.isValidPermanentUrl()) {
+                                tunnelConfig.normalizedPermanentBaseUrl()
+                            } else {
+                                tunnelUrl ?: ""
+                            }
                             try {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(tunnelUrl ?: ""))
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(openTarget))
                                 context.startActivity(intent)
                             } catch (_: Exception) {
                             }
@@ -1473,7 +2810,10 @@ private fun DashboardMcpCard(
             }
 
             Text(
-                text = "Butuh Termux (install otomatis di dalamnya saat pertama kali) + internet. Setiap start menghasilkan URL baru — daftarkan ulang bila URL berubah.",
+                text = if (tunnelConfig.mode == TunnelMode.PERMANENT_PROXY)
+                    "AI client cukup didaftarkan sekali ke Permanent Tunnel URL + /mcp. Saat URL Cloudflare berganti, app otomatis memperbarui target tanpa login OAuth ulang."
+                else
+                    "Butuh Termux (install otomatis saat pertama kali) + internet. Setiap start menghasilkan URL baru — pakai mode Permanent URL jika ingin link tetap.",
                 color = JarvisTextSecondary.copy(alpha = 0.7f),
                 fontSize = 9.5.sp,
                 lineHeight = 13.sp
@@ -1653,7 +2993,7 @@ private fun DashboardMcpHelpDialog(onDismiss: () -> Unit) {
 
                 HelpStep("3", "Mode B — Perangkat lain di WiFi yang sama", "Aktifkan 'Akses dari Jaringan' di kartu ini, lalu daftarkan URL http://<IP-HP>:8765/mcp di AI kamu. Cek IP HP di Pengaturan > Wi-Fi. Catatan: tambahkan http:// URL ini hanya untuk client yang mendukung HTTP lokal (bukan ChatGPT cloud).")
 
-                HelpStep("4", "Mode C — ChatGPT / Claude (CLOUD)", "Karena AI-nya di internet, HP perlu tunnel HTTPS. Cara termudah: tombol 'JALANKAN TUNNEL' di Metode 2 kartu ini — app menjalankan cloudflared via Termux dan URL publik muncul otomatis.\n\nManual (alternatif): di Termux jalankan 'curl -s http://127.0.0.1:8765/setup-mcp.sh | bash' — menginstall cloudflared + helper ~/mcp/tunnel.sh, lalu 'bash ~/mcp/tunnel.sh'.\n\nLalu di ChatGPT: Pengaturan > Connector > Tambah — tempel URL tunnel + '/mcp'. Saat menghubungkan akan muncul HALAMAN IZIN (OAuth) — tekan IZINKAN. Selesai!")
+                HelpStep("4", "Mode C — ChatGPT / Claude (CLOUD)", "Karena AI-nya di internet, HP perlu tunnel HTTPS.\n\n• Cloudflare Quick: pilih mode 'Cloudflare (Quick)' lalu tekan 'Start Tunnel' (URL berubah tiap restart).\n• Permanent URL (Vercel + OAuth 2.0): pilih mode 'Permanent URL (OAuth)', deploy folder 'andra-mcp-proxy' ke Vercel + Upstash Redis + env SYNC_SECRET, tekan 'Buat Secret Acak' dan buka 'Cara Buat di Vercel' di kartu Metode 2 untuk langkah lengkapnya.\n\nLalu daftarkan URL + '/mcp' di pengaturan connector AI, dan tekan IZINKAN di halaman OAuth.")
 
                 HelpStep("5", "Keamanan", "Token & OAuth adalah kunci masuk ke HP kamu. Matikan 'Akses dari Jaringan' saat tidak dipakai, dan segera regenerate token jika kecurigaan. Izin OAuth berlaku 24 jam lalu harus disetujui ulang.")
 

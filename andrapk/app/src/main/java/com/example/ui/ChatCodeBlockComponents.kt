@@ -682,7 +682,7 @@ fun CodeBlockCard(
             ) {
                 Text(
                     text = langBadge,
-                    color = if (segment.isPreviewable) JarvisCyan else JarvisTextSecondary,
+                    color = if (segment.isPreviewable) GlassCodeAccentBlue else GlassCodeText.copy(alpha = 0.72f),
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace
@@ -694,7 +694,7 @@ fun CodeBlockCard(
                     modifier = Modifier
                         .width(1.dp)
                         .height(12.dp)
-                        .background(JarvisBorderStrong)
+                        .background(GlassCodeText.copy(alpha = 0.22f))
                 )
 
                 Spacer(modifier = Modifier.width(6.dp))
@@ -710,7 +710,7 @@ fun CodeBlockCard(
                 ) {
                     Text(
                         text = fileName,
-                        color = JarvisTextPrimary,
+                        color = GlassCodeText,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         fontFamily = FontFamily.Monospace,
@@ -722,7 +722,7 @@ fun CodeBlockCard(
                     Icon(
                         imageVector = Icons.Default.Edit,
                         contentDescription = "Ubah nama file kode",
-                        tint = JarvisTextSecondary,
+                        tint = GlassCodeText.copy(alpha = 0.65f),
                         modifier = Modifier.size(12.dp)
                     )
                 }
@@ -738,7 +738,7 @@ fun CodeBlockCard(
                         Icon(
                             imageVector = Icons.Default.Visibility,
                             contentDescription = "Preview live",
-                            tint = JarvisCyan,
+                            tint = GlassCodeAccentBlue,
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -757,7 +757,7 @@ fun CodeBlockCard(
                     Icon(
                         imageVector = if (copiedRecently) Icons.Default.Check else Icons.Default.ContentCopy,
                         contentDescription = "Salin kode",
-                        tint = if (copiedRecently) JarvisEmerald else JarvisTextSecondary,
+                        tint = if (copiedRecently) GlassCodeAccentGreen else GlassCodeText.copy(alpha = 0.72f),
                         modifier = Modifier.size(15.dp)
                     )
                 }
@@ -793,31 +793,31 @@ fun CodeBlockCard(
                         CircularProgressIndicator(
                             modifier = Modifier.size(13.dp),
                             strokeWidth = 1.6.dp,
-                            color = JarvisCyan
+                            color = GlassCodeAccentBlue
                         )
                     } else {
                         Icon(
                             imageVector = Icons.Default.Download,
                             contentDescription = "Unduh kode",
-                            tint = JarvisTextSecondary,
+                            tint = GlassCodeText.copy(alpha = 0.72f),
                             modifier = Modifier.size(16.dp)
                         )
                     }
                 }
             }
 
-            HorizontalDivider(color = JarvisBorder, thickness = 1.dp)
+            HorizontalDivider(color = GlassCodeText.copy(alpha = 0.14f), thickness = 1.dp)
 
             // Area isi kode monospace dengan nomor baris + horizontal scroll
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(JarvisBackground)
+                    .background(GlassCodeCanvas)
                     .padding(vertical = 8.dp)
             ) {
                 Text(
                     text = lineNumbersText,
-                    color = JarvisTextTertiary,
+                    color = GlassCodeText.copy(alpha = 0.42f),
                     fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace,
                     lineHeight = 16.5.sp,
@@ -825,7 +825,7 @@ fun CodeBlockCard(
                         .drawBehind {
                             val strokePx = 1.dp.toPx()
                             drawLine(
-                                color = JarvisBorder,
+                                color = GlassCodeText.copy(alpha = 0.14f),
                                 start = Offset(size.width - strokePx / 2f, 0f),
                                 end = Offset(size.width - strokePx / 2f, size.height),
                                 strokeWidth = strokePx
@@ -853,7 +853,7 @@ fun CodeBlockCard(
 
             // Footer aksi: tombol Preview Live (untuk HTML/SVG) dan/atau Lihat Semua baris
             if (segment.isPreviewable || canCollapse) {
-                HorizontalDivider(color = GlassDivider, thickness = 1.dp)
+                HorizontalDivider(color = GlassCodeText.copy(alpha = 0.14f), thickness = 1.dp)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -874,13 +874,13 @@ fun CodeBlockCard(
                                 Icon(
                                     imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                                     contentDescription = null,
-                                    tint = JarvisTextSecondary,
+                                    tint = GlassCodeText.copy(alpha = 0.72f),
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Spacer(modifier = Modifier.width(3.dp))
                                 Text(
                                     text = if (isExpanded) "Ringkas kode" else "Lihat semua ($totalLines baris)",
-                                    color = JarvisTextSecondary,
+                                    color = GlassCodeText.copy(alpha = 0.78f),
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium,
                                     maxLines = 1,
@@ -890,7 +890,7 @@ fun CodeBlockCard(
                         } else {
                             Text(
                                 text = "$totalLines baris · Siap preview",
-                                color = JarvisTextTertiary,
+                                color = GlassCodeText.copy(alpha = 0.56f),
                                 fontSize = 10.5.sp,
                                 fontFamily = FontFamily.Monospace,
                                 maxLines = 1,

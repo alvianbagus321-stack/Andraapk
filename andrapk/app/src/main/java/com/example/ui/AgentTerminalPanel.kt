@@ -102,8 +102,8 @@ fun AgentTerminalConsoleCard(
 
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = JarvisSurface),
+        shape = RoundedCornerShape(GlassRadius.Card),
+        colors = CardDefaults.cardColors(containerColor = GlassSurfaceTint),
         border = BorderStroke(1.dp, JarvisBorder)
     ) {
         Column(
@@ -248,16 +248,16 @@ fun AgentTerminalConsoleCard(
                 }
             }
 
-            // Console Viewport
+            // Console Viewport (dark translucent monospace)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 120.dp, max = maxConsoleHeightDp.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(JarvisBackground)
-                    .border(1.dp, JarvisBorder, RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(GlassCodeCanvas)
+                    .border(1.dp, JarvisBorder, RoundedCornerShape(14.dp))
                     .verticalScroll(consoleScroll)
-                    .padding(10.dp)
+                    .padding(12.dp)
             ) {
                 if (entries.isEmpty()) {
                     Text(
@@ -328,19 +328,19 @@ fun AgentTerminalConsoleCard(
                 val quickCmds = remember { listOf("pwd", "ls -la", "df -h", "uname -a", "python3 --version") }
                 quickCmds.forEach { qc ->
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = JarvisSurfaceVariant,
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color.White.copy(alpha = 0.06f),
                         border = BorderStroke(1.dp, JarvisBorder),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(RoundedCornerShape(999.dp))
                             .clickable(enabled = !isRunning) { runCommand(qc) }
                     ) {
                         Text(
                             text = qc,
-                            color = JarvisTextSecondary,
+                            color = JarvisTextPrimary,
                             fontSize = 10.5.sp,
                             fontFamily = FontFamily.Monospace,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
                 }
@@ -419,20 +419,20 @@ fun AgentTerminalConsoleCard(
                     enabled = cmdInput.isNotBlank() && !isRunning,
                     modifier = Modifier
                         .size(44.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (cmdInput.isNotBlank() && !isRunning) JarvisCyan else JarvisSurfaceVariant)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (cmdInput.isNotBlank() && !isRunning) JarvisCyan else Color.White.copy(alpha = 0.08f))
                 ) {
                     if (isRunning) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(16.dp),
                             strokeWidth = 2.dp,
-                            color = JarvisCyan
+                            color = JarvisOnPrimary
                         )
                     } else {
                         Icon(
                             Icons.AutoMirrored.Filled.Send,
                             contentDescription = "Jalankan",
-                            tint = if (cmdInput.isNotBlank()) JarvisBackground else JarvisTextSecondary,
+                            tint = if (cmdInput.isNotBlank()) JarvisOnPrimary else JarvisTextSecondary,
                             modifier = Modifier.size(18.dp)
                         )
                     }

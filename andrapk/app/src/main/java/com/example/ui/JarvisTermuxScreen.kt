@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
 import com.example.termux.TermuxScripts
 import com.example.ui.theme.*
 import kotlinx.coroutines.Dispatchers
@@ -67,6 +68,7 @@ fun JarvisTermuxScreen(viewModel: JarvisViewModel) {
         else -> ""
     }
 
+    val allInOneSetupCommand = "curl -fsSL http://127.0.0.1:$port/setup-all.sh | bash"
     val setupCommand = "curl -s http://127.0.0.1:$port/setup.sh | bash"
     val mcpSetupCommand = "curl -s http://127.0.0.1:$port/setup-mcp.sh | bash"
 
@@ -77,8 +79,34 @@ fun JarvisTermuxScreen(viewModel: JarvisViewModel) {
             .fillMaxSize()
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
-        contentPadding = PaddingValues(top = 16.dp, bottom = GlassSpacing.FloatingNavClearance)
+        contentPadding = PaddingValues(top = 12.dp, bottom = GlassSpacing.FloatingNavClearance)
     ) {
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp, bottom = 2.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "v${BuildConfig.VERSION_NAME} · BUILD ${BuildConfig.VERSION_CODE} · LINUX ENVIRONMENT",
+                    color = JarvisTextTertiary,
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 1.2.sp
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = "Termux & Linux VM",
+                    color = JarvisTextPrimary,
+                    fontSize = 25.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.5).sp
+                )
+            }
+        }
+
         // AI Virtual Computer (Termux proot-distro + Live noVNC Viewer)
         item {
             VirtualComputerControlCard(
@@ -164,7 +192,7 @@ fun JarvisTermuxScreen(viewModel: JarvisViewModel) {
                                     isRunningServiceOp = false
                                 }
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = JarvisCyan, contentColor = JarvisBackground),
+                            colors = ButtonDefaults.buttonColors(containerColor = JarvisCyan, contentColor = JarvisOnPrimary),
                             shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.weight(1f),
                             contentPadding = PaddingValues(vertical = 8.dp)
@@ -183,7 +211,7 @@ fun JarvisTermuxScreen(viewModel: JarvisViewModel) {
                                     isRunningServiceOp = false
                                 }
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = JarvisEmerald, contentColor = JarvisBackground),
+                            colors = ButtonDefaults.buttonColors(containerColor = JarvisEmerald, contentColor = JarvisOnPrimary),
                             shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.weight(1f),
                             contentPadding = PaddingValues(vertical = 8.dp)
@@ -246,6 +274,100 @@ fun JarvisTermuxScreen(viewModel: JarvisViewModel) {
             }
         }
 
+        // All-in-One 1-Command Setup (gabungan semua setup Termux)
+        item {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("termux_all_in_one_setup_card"),
+                shape = RoundedCornerShape(GlassRadius.Card),
+                colors = CardDefaults.cardColors(containerColor = GlassSurfaceTint),
+                border = androidx.compose.foundation.BorderStroke(1.dp, JarvisEmerald.copy(alpha = 0.55f))
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Default.Bolt, contentDescription = null, tint = JarvisEmerald, modifier = Modifier.size(22.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Setup Termux 1-Command (Semua Fitur)",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = JarvisTextPrimary
+                            )
+                        }
+                        Surface(
+                            color = JarvisEmerald.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = "Rekomendasi",
+                                color = JarvisEmerald,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "Cukup tempel 1 baris ini di Termux untuk memasang semuanya sekaligus: izin allow-external-apps & wake-lock, python, cloudflared, android-tools (adb + helper jad), proot-distro, helper MCP (~/mcp/), Agent Python (~/jarvis-hp/), jembatan VM/IPC, dan self-test.",
+                        color = JarvisTextSecondary,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .border(1.dp, JarvisBorder, RoundedCornerShape(8.dp)),
+                        color = JarvisSurfaceVariant
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = allInOneSetupCommand,
+                                color = JarvisEmerald,
+                                fontSize = 11.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Button(
+                                onClick = {
+                                    copyToClipboard(context, "All-in-One Setup", allInOneSetupCommand)
+                                    Toast.makeText(context, "Perintah setup 1-command disalin!", Toast.LENGTH_SHORT).show()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = JarvisEmerald, contentColor = JarvisOnPrimary),
+                                shape = RoundedCornerShape(6.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Salin", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "Catatan: pairing Wireless Debugging (jad pair / jad connect) tetap opsional 1x manual jika memakai Termux-ADB tanpa Shizuku. Aman dijalankan ulang kapan saja.",
+                        color = JarvisTextTertiary,
+                        fontSize = 10.5.sp,
+                        lineHeight = 15.sp
+                    )
+                }
+            }
+        }
+
         // Quick 1-line setup banner
         item {
             Card(
@@ -297,7 +419,7 @@ fun JarvisTermuxScreen(viewModel: JarvisViewModel) {
                                     copyToClipboard(context, "Setup Command", setupCommand)
                                     Toast.makeText(context, "Command copied!", Toast.LENGTH_SHORT).show()
                                 },
-                                colors = ButtonDefaults.buttonColors(containerColor = JarvisCyan, contentColor = JarvisBackground),
+                                colors = ButtonDefaults.buttonColors(containerColor = JarvisCyan, contentColor = JarvisOnPrimary),
                                 shape = RoundedCornerShape(6.dp),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                             ) {
@@ -566,7 +688,7 @@ fun JarvisTermuxScreen(viewModel: JarvisViewModel) {
                             },
                             shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(containerColor = JarvisEmerald, contentColor = JarvisBackground)
+                            colors = ButtonDefaults.buttonColors(containerColor = JarvisEmerald, contentColor = JarvisOnPrimary)
                         ) {
                             Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))

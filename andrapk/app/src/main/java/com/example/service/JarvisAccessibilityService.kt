@@ -8,10 +8,12 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.util.Log
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import com.example.model.ErrorCodes
 import com.example.model.RectBounds
 import com.example.model.ToolResult
@@ -32,6 +34,9 @@ class JarvisAccessibilityService : AccessibilityService() {
 
         private val _currentApp = MutableStateFlow("Unknown")
         val currentApp = _currentApp.asStateFlow()
+
+        private val _lastNonImeApp = MutableStateFlow("Unknown")
+        val lastNonImeApp = _lastNonImeApp.asStateFlow()
 
         @Volatile
         var instance: JarvisAccessibilityService? = null
@@ -55,8 +60,42 @@ class JarvisAccessibilityService : AccessibilityService() {
             val pkg = event.packageName?.toString()
             if (!pkg.isNullOrBlank()) {
                 _currentApp.value = pkg
+                if (!isImePackage(pkg)) {
+                    _lastNonImeApp.value = pkg
+                }
             }
         }
+    }
+
+    fun isImePackage(pkg: String?): Boolean {
+        if (pkg.isNullOrBlank()) return false
+        val lower = pkg.lowercase()
+        if (lower.contains("inputmethod") ||
+            lower.contains("gboard") ||
+            lower.contains("honeyboard") ||
+            lower.contains("swiftkey") ||
+            lower.contains("keyboard") ||
+            lower.contains("latinime") ||
+            lower.contains("swype") ||
+            lower.contains("fleksy") ||
+            lower.contains(".ime")
+        ) return true
+        return try {
+            val defaultIme = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+            val imePkg = defaultIme?.substringBefore('/')?.trim()
+            !imePkg.isNullOrBlank() && pkg.equals(imePkg, ignoreCase = true)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun isBoundsOnScreen(bounds: Rect, screenW: Int, screenH: Int): Boolean {
+        return bounds.width() > 0 &&
+            bounds.height() > 0 &&
+            bounds.right > 0 &&
+            bounds.bottom > 0 &&
+            bounds.left < screenW &&
+            bounds.top < screenH
     }
 
     override fun onInterrupt() {
@@ -119,11 +158,31 @@ class JarvisAccessibilityService : AccessibilityService() {
             }
         }
 
-    /** Package name app yang sedang tampil di depan (untuk deteksi konteks, mis. remote desktop). */
+    /** Package name app yang sedang tampil di depan (termasuk IME jika sedang fokus). */
     fun foregroundPackageName(): String? = try {
         rootInActiveWindow?.packageName?.toString()
     } catch (_: Exception) {
         null
+    }
+
+    /** Package name app di depan dengan mengabaikan keyboard/IME agar app di belakang keyboard tetap terdeteksi. */
+    fun foregroundNonImePackageName(): String? {
+        val raw = foregroundPackageName()
+        if (!raw.isNullOrBlank() && !isImePackage(raw)) return raw
+        try {
+            val windowList = windows
+            if (!windowList.isNullOrEmpty()) {
+                for (w in windowList) {
+                    if (w.type == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                        val pkg = w.root?.packageName?.toString()
+                        if (!pkg.isNullOrBlank() && !isImePackage(pkg)) {
+                            return pkg
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) { }
+        return _lastNonImeApp.value.takeIf { it.isNotBlank() && it != "Unknown" }
     }
 
     /**
@@ -133,11 +192,14 @@ class JarvisAccessibilityService : AccessibilityService() {
     fun readScreenElements(): List<UiElementInfo> {
         val elements = mutableListOf<UiElementInfo>()
         val counter = AtomicInteger(1)
+        val metrics = ScreenshotManager.getScreenMetrics(this)
+        val screenW = metrics.widthPixels.coerceAtLeast(1)
+        val screenH = metrics.heightPixels.coerceAtLeast(1)
 
         // Primary: rootInActiveWindow
         val root = rootInActiveWindow
         if (root != null) {
-            traverseNode(root, elements, counter, 0, 30)
+            traverseNode(root, elements, counter, 0, 30, screenW, screenH)
             if (elements.isNotEmpty()) {
                 return elements
             }
@@ -149,7 +211,7 @@ class JarvisAccessibilityService : AccessibilityService() {
             if (!windowList.isNullOrEmpty()) {
                 for (w in windowList) {
                     val wRoot = w.root ?: continue
-                    traverseNode(wRoot, elements, counter, 0, 30)
+                    traverseNode(wRoot, elements, counter, 0, 30, screenW, screenH)
                 }
             }
         } catch (e: Exception) {
@@ -164,15 +226,17 @@ class JarvisAccessibilityService : AccessibilityService() {
         outList: MutableList<UiElementInfo>,
         counter: AtomicInteger,
         depth: Int,
-        maxDepth: Int
+        maxDepth: Int,
+        screenW: Int,
+        screenH: Int
     ) {
         if (node == null || depth > maxDepth) return
 
         val bounds = Rect()
         node.getBoundsInScreen(bounds)
 
-        // Include visible elements or valid interactive components
-        val hasBounds = bounds.width() > 0 && bounds.height() > 0
+        // Filter elemen off-screen / ukuran nol / koordinat negatif penuh
+        val hasBounds = isBoundsOnScreen(bounds, screenW, screenH)
         val text = node.text?.toString()?.trim() ?: ""
         val contentDesc = node.contentDescription?.toString()?.trim() ?: ""
         val viewId = node.viewIdResourceName?.toString() ?: ""
@@ -220,7 +284,7 @@ class JarvisAccessibilityService : AccessibilityService() {
         val childCount = node.childCount
         for (i in 0 until childCount) {
             val child = node.getChild(i)
-            traverseNode(child, outList, counter, depth + 1, maxDepth)
+            traverseNode(child, outList, counter, depth + 1, maxDepth, screenW, screenH)
         }
     }
 
@@ -313,6 +377,134 @@ class JarvisAccessibilityService : AccessibilityService() {
                 )
             }
         }
+
+    /**
+     * Tahan di (x1, y1) selama holdMs lalu seret tanpa melepas jari ke (x2, y2) dalam moveMs.
+     * Berguna untuk drag-and-drop elemen (Canva, launcher icon, slider, timeline).
+     */
+    suspend fun holdAndDrag(
+        x1: Float,
+        y1: Float,
+        holdMs: Long,
+        x2: Float,
+        y2: Float,
+        moveMs: Long
+    ): ToolResult = suspendCoroutine { cont ->
+        com.example.ui.JarvisOverlayManager.showTapPointer(this, x1, y1)
+        val safeHold = holdMs.coerceIn(100L, 4000L)
+        val safeMove = moveMs.coerceIn(80L, 4000L)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val holdPath = Path().apply {
+                moveTo(x1, y1)
+                lineTo(x1, y1)
+            }
+            val holdStroke = GestureDescription.StrokeDescription(holdPath, 0L, safeHold, true)
+            val holdGesture = GestureDescription.Builder().addStroke(holdStroke).build()
+            val dispatched = dispatchGesture(holdGesture, object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    com.example.ui.JarvisOverlayManager.showTapPointer(this@JarvisAccessibilityService, x2, y2)
+                    val movePath = Path().apply {
+                        moveTo(x1, y1)
+                        lineTo(x2, y2)
+                    }
+                    val moveStroke = holdStroke.continueStroke(movePath, 0L, safeMove, false)
+                    val moveGesture = GestureDescription.Builder().addStroke(moveStroke).build()
+                    val moved = dispatchGesture(moveGesture, object : GestureResultCallback() {
+                        override fun onCompleted(gestureDescription: GestureDescription?) {
+                            cont.resume(
+                                ToolResult(
+                                    status = "ok",
+                                    result = "Hold & drag OK: tahan (${x1.toInt()}, ${y1.toInt()}) ${safeHold}ms → seret ke (${x2.toInt()}, ${y2.toInt()}) dalam ${safeMove}ms"
+                                )
+                            )
+                        }
+
+                        override fun onCancelled(gestureDescription: GestureDescription?) {
+                            cont.resume(
+                                ToolResult(
+                                    status = "error",
+                                    errorCode = ErrorCodes.GESTURE_FAILED,
+                                    message = "Fase drag pada hold_and_drag dibatalkan sistem",
+                                    retryable = true
+                                )
+                            )
+                        }
+                    }, null)
+                    if (!moved) {
+                        cont.resume(
+                            ToolResult(
+                                status = "error",
+                                errorCode = ErrorCodes.GESTURE_FAILED,
+                                message = "Sistem menolak fase drag lanjutan (continueStroke)",
+                                retryable = true
+                            )
+                        )
+                    }
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    cont.resume(
+                        ToolResult(
+                            status = "error",
+                            errorCode = ErrorCodes.GESTURE_FAILED,
+                            message = "Fase tahan (hold) pada hold_and_drag dibatalkan sistem",
+                            retryable = true
+                        )
+                    )
+                }
+            }, null)
+            if (!dispatched) {
+                cont.resume(
+                    ToolResult(
+                        status = "error",
+                        errorCode = ErrorCodes.GESTURE_FAILED,
+                        message = "Sistem menolak gesture hold_and_drag",
+                        retryable = true
+                    )
+                )
+            }
+        } else {
+            // Fallback API < 26: satu stroke lambat tanpa continueStroke
+            val path = Path().apply {
+                moveTo(x1, y1)
+                lineTo(x2, y2)
+            }
+            val stroke = GestureDescription.StrokeDescription(path, 0L, (safeHold + safeMove).coerceIn(100L, 6000L))
+            val gesture = GestureDescription.Builder().addStroke(stroke).build()
+            val dispatched = dispatchGesture(gesture, object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    cont.resume(
+                        ToolResult(
+                            status = "ok",
+                            result = "Hold & drag (fallback API <26) OK: (${x1.toInt()}, ${y1.toInt()}) → (${x2.toInt()}, ${y2.toInt()}) total ${safeHold + safeMove}ms"
+                        )
+                    )
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    cont.resume(
+                        ToolResult(
+                            status = "error",
+                            errorCode = ErrorCodes.GESTURE_FAILED,
+                            message = "Hold & drag dibatalkan sistem",
+                            retryable = true
+                        )
+                    )
+                }
+            }, null)
+            if (!dispatched) {
+                cont.resume(
+                    ToolResult(
+                        status = "error",
+                        errorCode = ErrorCodes.GESTURE_FAILED,
+                        message = "Sistem menolak gesture hold_and_drag",
+                        retryable = true
+                    )
+                )
+            }
+        }
+    }
 
     /**
      * Taps an element by ID, viewId, or label with multi-window lookup.
@@ -440,10 +632,10 @@ class JarvisAccessibilityService : AccessibilityService() {
 
     /**
      * Sets text on an element using ACTION_SET_TEXT.
-     * Ensures target node gains focus first, supports focused input resolution,
-     * and correctly inputs text into the target element.
+     * Supports verification (re-reading node text), clipboard ACTION_PASTE fallback,
+     * and Shizuku `input text` fallback for WebView/Canva inputs.
      */
-    fun typeText(targetId: String?, text: String): ToolResult {
+    fun typeText(targetId: String?, text: String, verifyText: Boolean = false): ToolResult {
         var targetNode: AccessibilityNodeInfo? = null
         val root = rootInActiveWindow
 
@@ -516,41 +708,234 @@ class JarvisAccessibilityService : AccessibilityService() {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
         var success = targetNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
+        var methodUsed = "ACTION_SET_TEXT"
+        val isWebView = targetNode.className?.toString()?.contains("WebView", ignoreCase = true) == true
+        val shouldVerify = verifyText || isWebView
 
-        // 2. Fallback: if ACTION_SET_TEXT is rejected by the custom view, attempt ACTION_PASTE
+        fun matchesExpected(node: AccessibilityNodeInfo): Boolean {
+            return try {
+                node.refresh()
+                val actual = node.text?.toString() ?: ""
+                actual == text || (text.isNotEmpty() && actual.contains(text))
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        if (success && shouldVerify) {
+            try { Thread.sleep(150L) } catch (_: Exception) { }
+            if (!matchesExpected(targetNode)) {
+                Log.w(TAG, "typeText verification mismatch after ACTION_SET_TEXT (isWebView=$isWebView); trying fallbacks")
+                success = false
+            }
+        }
+
+        // 2. Fallback: clipboard ACTION_PASTE
         if (!success) {
             try {
                 val clipboard = getSystemService(CLIPBOARD_SERVICE) as? android.content.ClipboardManager
                 if (clipboard != null) {
                     val clip = android.content.ClipData.newPlainText("JARVIS_INPUT", text)
                     clipboard.setPrimaryClip(clip)
-                    success = targetNode.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+                    val pasted = targetNode.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+                    if (pasted) {
+                        methodUsed = "ACTION_PASTE"
+                        if (shouldVerify) {
+                            try { Thread.sleep(150L) } catch (_: Exception) { }
+                            success = matchesExpected(targetNode)
+                        } else {
+                            success = true
+                        }
+                    }
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Paste fallback failed: ${e.message}")
             }
         }
 
+        // 3. Fallback: Shizuku `input text` (membantu di WebView/Canva canvas input)
+        if (!success && AdbShizukuManager.isShizukuBinderAlive() && AdbShizukuManager.shizukuPermissionGranted()) {
+            val shizukuOk = AdbShizukuManager.inputTextViaShizuku(text)
+            if (shizukuOk) {
+                methodUsed = "Shizuku input text"
+                success = if (shouldVerify) {
+                    try { Thread.sleep(180L) } catch (_: Exception) { }
+                    matchesExpected(targetNode)
+                } else {
+                    true
+                }
+            }
+        }
+
         return if (success) {
-            ToolResult(status = "ok", result = "Text '$text' successfully typed into input field")
+            val verifiedNote = if (shouldVerify) " (terverifikasi)" else ""
+            ToolResult(status = "ok", result = "Text '$text' successfully typed via $methodUsed$verifiedNote")
         } else {
+            val actualAfter = try {
+                targetNode.refresh()
+                targetNode.text?.toString() ?: ""
+            } catch (_: Exception) { "" }
             ToolResult(
                 status = "error",
                 errorCode = ErrorCodes.GESTURE_FAILED,
-                message = "Target input field rejected text input (node may be secure or read-only)",
-                retryable = false
+                message = if (shouldVerify && actualAfter != text) {
+                    "Teks tidak ter-commit di input (${if (isWebView) "WebView" else "node"}). Terbaca setelah input: '$actualAfter'. Pastikan field fokus atau aktifkan Shizuku untuk fallback `input text`."
+                } else {
+                    "Target input field rejected text input (node may be secure, WebView canvas, or read-only)"
+                },
+                retryable = true
             )
         }
     }
 
+    private fun findFocusedEditableNode(): AccessibilityNodeInfo? {
+        val root = rootInActiveWindow
+        val focused = root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        if (focused != null) return focused
+        try {
+            for (w in (windows ?: emptyList())) {
+                val f = w.root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                if (f != null) return f
+            }
+        } catch (_: Exception) { }
+        return null
+    }
+
     /**
-     * Dispatches global key actions (HOME, BACK, RECENTS, etc.)
+     * Dispatches global system actions, editing actions, and hardware/IME key events.
      */
     fun pressKey(keycodeStr: String): ToolResult {
-        val key = keycodeStr.uppercase()
+        val key = keycodeStr.trim().uppercase().removePrefix("KEYCODE_")
+
+        // 1. Cek key editing/IME lebih dulu agar "BACKSPACE" tidak salah cocok ke "BACK"
+        when (key) {
+            "ENTER", "RETURN" -> {
+                val focused = findFocusedEditableNode()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && focused != null) {
+                    if (focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) {
+                        return ToolResult(status = "ok", result = "Executed IME ENTER on focused input")
+                    }
+                }
+                if (AdbShizukuManager.inputKeyevent(66)) {
+                    return ToolResult(status = "ok", result = "Executed KEYCODE_ENTER (66) via Shizuku")
+                }
+                return ToolResult(
+                    status = "error",
+                    errorCode = ErrorCodes.GESTURE_FAILED,
+                    message = "Gagal menekan ENTER: node fokus tidak mendukung ACTION_IME_ENTER dan Shizuku tidak aktif.",
+                    retryable = true
+                )
+            }
+            "SEARCH" -> {
+                val focused = findFocusedEditableNode()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && focused != null) {
+                    if (focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) {
+                        return ToolResult(status = "ok", result = "Executed IME SEARCH on focused input")
+                    }
+                }
+                if (AdbShizukuManager.inputKeyevent(84)) {
+                    return ToolResult(status = "ok", result = "Executed KEYCODE_SEARCH (84) via Shizuku")
+                }
+                return ToolResult(
+                    status = "error",
+                    errorCode = ErrorCodes.GESTURE_FAILED,
+                    message = "Gagal menekan SEARCH: aktifkan Shizuku atau ketuk tombol cari di keyboard.",
+                    retryable = true
+                )
+            }
+            "BACKSPACE", "DEL", "DELETE" -> {
+                if (AdbShizukuManager.inputKeyevent(67)) {
+                    return ToolResult(status = "ok", result = "Executed KEYCODE_DEL (67) via Shizuku")
+                }
+                val focused = findFocusedEditableNode()
+                if (focused != null && focused.isEditable) {
+                    val cur = focused.text?.toString() ?: ""
+                    if (cur.isNotEmpty()) {
+                        val trimmed = cur.dropLast(1)
+                        val args = Bundle().apply {
+                            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, trimmed)
+                        }
+                        if (focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                            return ToolResult(status = "ok", result = "Deleted 1 character via ACTION_SET_TEXT")
+                        }
+                    } else {
+                        return ToolResult(status = "ok", result = "Input sudah kosong (tidak ada karakter untuk dihapus)")
+                    }
+                }
+                return ToolResult(
+                    status = "error",
+                    errorCode = ErrorCodes.GESTURE_FAILED,
+                    message = "Gagal menekan BACKSPACE: tidak ada input editable yang fokus dan Shizuku tidak aktif.",
+                    retryable = true
+                )
+            }
+            "COPY" -> {
+                val focused = findFocusedEditableNode()
+                if (focused != null && focused.performAction(AccessibilityNodeInfo.ACTION_COPY)) {
+                    return ToolResult(status = "ok", result = "Executed ACTION_COPY on focused element")
+                }
+                if (AdbShizukuManager.inputKeyevent(278)) {
+                    return ToolResult(status = "ok", result = "Executed KEYCODE_COPY (278) via Shizuku")
+                }
+                return ToolResult(status = "error", errorCode = ErrorCodes.GESTURE_FAILED, message = "Gagal COPY: tidak ada teks terpilih atau Shizuku tidak aktif.")
+            }
+            "PASTE" -> {
+                val focused = findFocusedEditableNode()
+                if (focused != null && focused.performAction(AccessibilityNodeInfo.ACTION_PASTE)) {
+                    return ToolResult(status = "ok", result = "Executed ACTION_PASTE on focused element")
+                }
+                if (AdbShizukuManager.inputKeyevent(279)) {
+                    return ToolResult(status = "ok", result = "Executed KEYCODE_PASTE (279) via Shizuku")
+                }
+                return ToolResult(status = "error", errorCode = ErrorCodes.GESTURE_FAILED, message = "Gagal PASTE: tidak ada input fokus atau Shizuku tidak aktif.")
+            }
+            "SELECT_ALL" -> {
+                val focused = findFocusedEditableNode()
+                val len = focused?.text?.length ?: 0
+                if (focused != null && len > 0) {
+                    val args = Bundle().apply {
+                        putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
+                        putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, len)
+                    }
+                    if (focused.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, args)) {
+                        return ToolResult(status = "ok", result = "Executed SELECT_ALL (0..$len) on focused input")
+                    }
+                }
+                return ToolResult(status = "error", errorCode = ErrorCodes.GESTURE_FAILED, message = "Gagal SELECT_ALL: tidak ada input berteks yang fokus.")
+            }
+            "TAB" -> return sendShizukuKey(61, "TAB")
+            "SPACE" -> {
+                if (AdbShizukuManager.inputKeyevent(62)) {
+                    return ToolResult(status = "ok", result = "Executed KEYCODE_SPACE (62) via Shizuku")
+                }
+                val focused = findFocusedEditableNode()
+                if (focused != null && focused.isEditable) {
+                    val next = (focused.text?.toString() ?: "") + " "
+                    val args = Bundle().apply {
+                        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, next)
+                    }
+                    if (focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                        return ToolResult(status = "ok", result = "Inserted SPACE via ACTION_SET_TEXT")
+                    }
+                }
+                return ToolResult(status = "error", errorCode = ErrorCodes.GESTURE_FAILED, message = "Gagal menekan SPACE: Shizuku tidak aktif dan tidak ada input editable fokus.")
+            }
+            "ESCAPE", "ESC" -> return sendShizukuKey(111, "ESCAPE")
+            "VOLUME_UP", "VOL_UP" -> return sendShizukuKey(24, "VOLUME_UP")
+            "VOLUME_DOWN", "VOL_DOWN" -> return sendShizukuKey(25, "VOLUME_DOWN")
+            "PAGE_UP", "PGUP" -> return sendShizukuKey(92, "PAGE_UP")
+            "PAGE_DOWN", "PGDN" -> return sendShizukuKey(93, "PAGE_DOWN")
+            "DPAD_UP" -> return sendShizukuKey(19, "DPAD_UP")
+            "DPAD_DOWN" -> return sendShizukuKey(20, "DPAD_DOWN")
+            "DPAD_LEFT" -> return sendShizukuKey(21, "DPAD_LEFT")
+            "DPAD_RIGHT" -> return sendShizukuKey(22, "DPAD_RIGHT")
+            "DPAD_CENTER" -> return sendShizukuKey(23, "DPAD_CENTER")
+        }
+
+        // 2. Global system actions
         val action = when {
-            key.contains("HOME") -> GLOBAL_ACTION_HOME
-            key.contains("BACK") -> GLOBAL_ACTION_BACK
+            key == "HOME" || key.contains("HOME") -> GLOBAL_ACTION_HOME
+            key == "BACK" || key.contains("BACK") -> GLOBAL_ACTION_BACK
             key.contains("RECENT") || key.contains("APP_SWITCH") -> GLOBAL_ACTION_RECENTS
             key.contains("NOTIFICATION") -> GLOBAL_ACTION_NOTIFICATIONS
             key.contains("QUICK_SETTINGS") -> GLOBAL_ACTION_QUICK_SETTINGS
@@ -563,7 +948,7 @@ class JarvisAccessibilityService : AccessibilityService() {
             return ToolResult(
                 status = "error",
                 errorCode = ErrorCodes.INVALID_ARGUMENTS,
-                message = "Unknown or unsupported keycode action: $keycodeStr",
+                message = "Unknown or unsupported keycode action: $keycodeStr. Didukung: HOME, BACK, RECENTS, NOTIFICATIONS, QUICK_SETTINGS, POWER, LOCK, ENTER, SEARCH, BACKSPACE/DEL, TAB, SPACE, ESCAPE, VOLUME_UP/DOWN, PAGE_UP/DOWN, DPAD_*, COPY, PASTE, SELECT_ALL.",
                 retryable = false
             )
         }
@@ -576,6 +961,19 @@ class JarvisAccessibilityService : AccessibilityService() {
                 status = "error",
                 errorCode = ErrorCodes.GESTURE_FAILED,
                 message = "Global action $key was not performed by system",
+                retryable = true
+            )
+        }
+    }
+
+    private fun sendShizukuKey(code: Int, name: String): ToolResult {
+        return if (AdbShizukuManager.inputKeyevent(code)) {
+            ToolResult(status = "ok", result = "Executed KEYCODE_$name ($code) via Shizuku")
+        } else {
+            ToolResult(
+                status = "error",
+                errorCode = ErrorCodes.GESTURE_FAILED,
+                message = "Tombol $name memerlukan Shizuku aktif untuk mengirim keyevent $code.",
                 retryable = true
             )
         }
@@ -713,12 +1111,16 @@ class JarvisAccessibilityService : AccessibilityService() {
      */
     fun getScreenElements(): List<UiElementInfo> {
         val root = rootInActiveWindow ?: return emptyList()
+        val metrics = ScreenshotManager.getScreenMetrics(this)
+        val screenW = metrics.widthPixels.coerceAtLeast(1)
+        val screenH = metrics.heightPixels.coerceAtLeast(1)
         val list = mutableListOf<UiElementInfo>()
         fun traverse(node: AccessibilityNodeInfo?) {
             if (node == null) return
             val bounds = Rect()
             node.getBoundsInScreen(bounds)
-            if (node.isClickable || !node.text.isNullOrBlank() || !node.contentDescription.isNullOrBlank()) {
+            val onScreen = isBoundsOnScreen(bounds, screenW, screenH)
+            if (onScreen && (node.isClickable || !node.text.isNullOrBlank() || !node.contentDescription.isNullOrBlank())) {
                 val rectBounds = RectBounds(
                     left = bounds.left,
                     top = bounds.top,

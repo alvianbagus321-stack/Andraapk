@@ -47,6 +47,10 @@ import com.example.service.VmDistro
 import com.example.service.VmMode
 import com.example.service.VmState
 import com.example.service.VmStatus
+import com.example.ui.components.LiquidSegmentedControl
+import com.example.ui.components.SlatePrimaryButton
+import com.example.ui.components.SlateSecondaryButton
+import com.example.ui.components.SlateSwitch
 import com.example.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -899,6 +903,7 @@ fun VirtualComputerControlCard(
     val context = LocalContext.current
     val status by VirtualComputerManager.status.collectAsStateWithLifecycle()
     var showDestroyConfirm by remember { mutableStateOf(false) }
+    var showResetConfirm by remember { mutableStateOf(false) }
 
     val stateColor = when (status.state) {
         VmState.RUNNING -> JarvisEmerald
@@ -918,8 +923,8 @@ fun VirtualComputerControlCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("virtual_computer_control_card"),
-        shape = RoundedCornerShape(14.dp),
-        color = JarvisSurface,
+        shape = RoundedCornerShape(GlassRadius.Card),
+        color = GlassSurfaceTint,
         border = BorderStroke(1.dp, JarvisBorder)
     ) {
         Column(
@@ -979,7 +984,7 @@ fun VirtualComputerControlCard(
 
             HorizontalDivider(color = JarvisBorder, thickness = 1.dp)
 
-            // Distro selector
+            // Distro selector (sliding liquid glass)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = "Distribusi Linux",
@@ -987,39 +992,20 @@ fun VirtualComputerControlCard(
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium
                 )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(JarvisBackground)
-                        .border(1.dp, JarvisBorder, RoundedCornerShape(10.dp))
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    VmSegmentItem(
-                        label = "Debian (~750 MB)",
-                        selected = status.distro == VmDistro.DEBIAN,
-                        onClick = {
-                            if (status.state == VmState.STOPPED || status.state == VmState.ERROR) {
-                                VirtualComputerManager.updatePreferredConfig(distro = VmDistro.DEBIAN)
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                    VmSegmentItem(
-                        label = "Ubuntu (~900 MB)",
-                        selected = status.distro == VmDistro.UBUNTU,
-                        onClick = {
-                            if (status.state == VmState.STOPPED || status.state == VmState.ERROR) {
-                                VirtualComputerManager.updatePreferredConfig(distro = VmDistro.UBUNTU)
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                LiquidSegmentedControl(
+                    options = listOf("Debian ~750 MB", "Ubuntu ~900 MB"),
+                    selectedIndex = if (status.distro == VmDistro.DEBIAN) 0 else 1,
+                    onSelect = { idx ->
+                        if (status.state == VmState.STOPPED || status.state == VmState.ERROR) {
+                            VirtualComputerManager.updatePreferredConfig(
+                                distro = if (idx == 0) VmDistro.DEBIAN else VmDistro.UBUNTU
+                            )
+                        }
+                    }
+                )
             }
 
-            // Mode selector
+            // Mode selector (sliding liquid glass)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = "Mode Operasi",
@@ -1027,39 +1013,20 @@ fun VirtualComputerControlCard(
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium
                 )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(JarvisBackground)
-                        .border(1.dp, JarvisBorder, RoundedCornerShape(10.dp))
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    VmSegmentItem(
-                        label = "Desktop GUI",
-                        selected = status.mode == VmMode.DESKTOP_GUI,
-                        onClick = {
-                            if (status.state == VmState.STOPPED || status.state == VmState.ERROR) {
-                                VirtualComputerManager.updatePreferredConfig(mode = VmMode.DESKTOP_GUI)
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                    VmSegmentItem(
-                        label = "Terminal CLI",
-                        selected = status.mode == VmMode.TERMINAL_ONLY,
-                        onClick = {
-                            if (status.state == VmState.STOPPED || status.state == VmState.ERROR) {
-                                VirtualComputerManager.updatePreferredConfig(mode = VmMode.TERMINAL_ONLY)
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                LiquidSegmentedControl(
+                    options = listOf("Desktop GUI", "Terminal CLI"),
+                    selectedIndex = if (status.mode == VmMode.DESKTOP_GUI) 0 else 1,
+                    onSelect = { idx ->
+                        if (status.state == VmState.STOPPED || status.state == VmState.ERROR) {
+                            VirtualComputerManager.updatePreferredConfig(
+                                mode = if (idx == 0) VmMode.DESKTOP_GUI else VmMode.TERMINAL_ONLY
+                            )
+                        }
+                    }
+                )
             }
 
-            // Chromium toggle
+            // Chromium toggle (slim monochrome)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1078,19 +1045,13 @@ fun VirtualComputerControlCard(
                         fontSize = 11.sp
                     )
                 }
-                Switch(
+                Spacer(modifier = Modifier.width(8.dp))
+                SlateSwitch(
                     checked = status.includeBrowser,
                     enabled = status.state == VmState.STOPPED || status.state == VmState.ERROR,
                     onCheckedChange = { checked ->
                         VirtualComputerManager.updatePreferredConfig(includeBrowser = checked)
-                    },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = JarvisOnPrimary,
-                        checkedTrackColor = JarvisCyan,
-                        uncheckedThumbColor = JarvisTextSecondary,
-                        uncheckedTrackColor = JarvisSurfaceVariant,
-                        uncheckedBorderColor = JarvisBorderStrong
-                    )
+                    }
                 )
             }
 
@@ -1178,36 +1139,18 @@ fun VirtualComputerControlCard(
                         Text("Log & Layar", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                     }
                 } else {
-                    Button(
+                    SlatePrimaryButton(
+                        text = "Mulai VM",
+                        icon = Icons.Default.PlayArrow,
                         onClick = { VirtualComputerManager.startOrProvisionVmAsync(context) },
-                        modifier = Modifier
-                            .weight(1.3f)
-                            .heightIn(min = 44.dp),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = JarvisCyan,
-                            contentColor = JarvisOnPrimary
-                        ),
-                        elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp)
-                    ) {
-                        Text(
-                            text = "Mulai VM",
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
-                        )
-                    }
-                    OutlinedButton(
+                        modifier = Modifier.weight(1.2f)
+                    )
+                    SlateSecondaryButton(
+                        text = "Log & Layar",
+                        icon = Icons.Default.Terminal,
                         onClick = onOpenViewer,
-                        modifier = Modifier
-                            .weight(0.9f)
-                            .heightIn(min = 44.dp),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, JarvisBorderStrong),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = JarvisTextPrimary)
-                    ) {
-                        Text("Log & Layar", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                    }
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
 
@@ -1266,15 +1209,28 @@ fun VirtualComputerControlCard(
                     )
                 }
                 if (status.isApproved) {
-                    TextButton(
-                        onClick = { showDestroyConfirm = true },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = "Hapus Rootfs VM",
-                            color = JarvisTextTertiary,
-                            fontSize = 11.5.sp
-                        )
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        TextButton(
+                            onClick = { showResetConfirm = true },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "Perbaiki / Reset",
+                                color = JarvisAmber,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        TextButton(
+                            onClick = { showDestroyConfirm = true },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "Hapus Rootfs",
+                                color = JarvisTextTertiary,
+                                fontSize = 11.5.sp
+                            )
+                        }
                     }
                 }
             }
@@ -1321,6 +1277,52 @@ fun VirtualComputerControlCard(
             dismissButton = {
                 OutlinedButton(
                     onClick = { showDestroyConfirm = false },
+                    border = BorderStroke(1.dp, JarvisBorderStrong),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text("Batal", color = JarvisTextPrimary, fontSize = 12.5.sp)
+                }
+            }
+        )
+    }
+
+    if (showResetConfirm) {
+        AlertDialog(
+            onDismissRequest = { showResetConfirm = false },
+            containerColor = JarvisSurface,
+            shape = RoundedCornerShape(14.dp),
+            title = {
+                Text(
+                    text = "Perbaiki / Reset Container?",
+                    color = JarvisTextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            text = {
+                Text(
+                    text = "Menjalankan `proot-distro reset ${status.distro.id}` (atau hapus & pasang ulang jika diperlukan) untuk mengatasi error 'already exists' atau rootfs setengah terpasang. File di /sdcard tetap aman.",
+                    color = JarvisTextSecondary,
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showResetConfirm = false
+                        VirtualComputerManager.repairOrResetContainerAsync()
+                        onOpenViewer()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = JarvisAmber, contentColor = Color.White),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text("Reset Container", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = { showResetConfirm = false },
                     border = BorderStroke(1.dp, JarvisBorderStrong),
                     shape = RoundedCornerShape(8.dp)
                 ) {

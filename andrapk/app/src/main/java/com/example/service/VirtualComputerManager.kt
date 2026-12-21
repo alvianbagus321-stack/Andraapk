@@ -340,7 +340,19 @@ ensure_proot_distro() {
 }
 
 is_distro_installed() {
-  [ -d "${'$'}PREFIX/var/lib/proot-distro/installed-rootfs/${'$'}DISTRO" ]
+  if [ -d "${'$'}PREFIX/var/lib/proot-distro/installed-rootfs/${'$'}DISTRO/etc" ] || [ -d "${'$'}PREFIX/var/lib/proot-distro/installed-rootfs/${'$'}DISTRO/bin" ]; then
+    return 0
+  fi
+  if [ -d "${'$'}PREFIX/var/lib/proot-distro/containers/${'$'}DISTRO/etc" ] || [ -d "${'$'}PREFIX/var/lib/proot-distro/containers/${'$'}DISTRO/bin" ]; then
+    return 0
+  fi
+  if proot-distro list --installed 2>/dev/null | grep -qw "${'$'}DISTRO"; then
+    return 0
+  fi
+  if proot-distro list 2>/dev/null | grep -Ei "^[[:space:]]*\*?[[:space:]]*${'$'}DISTRO([[:space:]]|$).*installed" >/dev/null 2>&1; then
+    return 0
+  fi
+  return 1
 }
 
 run_in_vm() {
@@ -353,7 +365,17 @@ case "${'$'}ACTION" in
     MODE="${'$'}{ARG3:-gui}"
     WITH_BROWSER="${'$'}{ARG4:-1}"
     EXTRA_PKGS="${'$'}{ARG5:-}"
+    FORCE_FLAG="${'$'}{ARG6:-}"
     ensure_proot_distro || { echo "ERROR: Gagal memasang proot-distro"; exit 1; }
+    if [ "${'$'}FORCE_FLAG" = "--reinstall" ] || [ "${'$'}MODE" = "--reinstall" ]; then
+      echo "[VM] Mode --reinstall aktif: mereset container ${'$'}DISTRO..."
+      pkill -f "websockify.*${'$'}NOVNC_PORT" 2>/dev/null || true
+      pkill -f "Xvnc ${'$'}VNC_DISPLAY" 2>/dev/null || true
+      pkill -f "proot-distro login ${'$'}DISTRO" 2>/dev/null || true
+      proot-distro remove "${'$'}DISTRO" >/dev/null 2>&1 || true
+      rm -rf "${'$'}PREFIX/var/lib/proot-distro/installed-rootfs/${'$'}DISTRO" "${'$'}PREFIX/var/lib/proot-distro/containers/${'$'}DISTRO" 2>/dev/null || true
+      [ "${'$'}MODE" = "--reinstall" ] && MODE="gui"
+    fi
     if ! is_distro_installed; then
       # Jika APLIKASI sudah mengunduh tarball rootfs ke cache bersama, salin ke
       # dlcache proot-distro agar instalasi langsung dari file lokal (tanpa unduh ulang).
@@ -372,9 +394,19 @@ case "${'$'}ACTION" in
         done
       fi
       echo "[VM] Mengunduh & memasang rootfs ${'$'}DISTRO (ARM64)..."
-      proot-distro install "${'$'}DISTRO" || { echo "ERROR: Gagal memasang distro ${'$'}DISTRO"; exit 1; }
+      INSTALL_OUT="${'$'}(proot-distro install "${'$'}DISTRO" 2>&1)"
+      INSTALL_RC=${'$'}?
+      echo "${'$'}INSTALL_OUT"
+      if [ "${'$'}INSTALL_RC" -ne 0 ]; then
+        if echo "${'$'}INSTALL_OUT" | grep -qi "already exists"; then
+          echo "[VM] Container ${'$'}DISTRO sudah terdaftar di proot-distro — melanjutkan cek paket secara idempoten."
+        else
+          echo "ERROR: Gagal memasang distro ${'$'}DISTRO (exit ${'$'}INSTALL_RC)"
+          exit 1
+        fi
+      fi
     else
-      echo "[VM] Rootfs ${'$'}DISTRO sudah tersedia."
+      echo "[VM] Rootfs ${'$'}DISTRO sudah tersedia (terverifikasi via proot-distro)."
     fi
 
     echo "[VM] Memperbarui paket dasar di dalam ${'$'}DISTRO..."
@@ -399,7 +431,8 @@ case "${'$'}ACTION" in
     MODE="${'$'}{ARG3:-gui}"
     ensure_proot_distro || { echo "ERROR: proot-distro tidak tersedia"; exit 1; }
     if ! is_distro_installed; then
-      echo "ERROR: Distro ${'$'}DISTRO belum terpasang. Jalankan setup terlebih dahulu."
+      INSTALLED_LIST="${'$'}(proot-distro list --installed 2>/dev/null || proot-distro list 2>/dev/null | head -n 20 || true)"
+      echo "ERROR: Distro ${'$'}DISTRO belum terpasang (status proot-distro: ${'$'}INSTALLED_LIST). Jalankan setup atau tekan Perbaiki / Reset Container."
       exit 2
     fi
 
@@ -599,11 +632,31 @@ VMBROWSEREOF
     run_in_vm "export DEBIAN_FRONTEND=noninteractive; apt-get update -y && apt-get install -y --no-install-recommends chromium && echo '[VM] Chromium siap digunakan.'"
     ;;
 
+  reset)
+    ensure_proot_distro || { echo "ERROR: proot-distro tidak tersedia"; exit 1; }
+    echo "[VM] Menghentikan proses ${'$'}DISTRO sebelum reset..."
+    pkill -f "websockify.*${'$'}NOVNC_PORT" 2>/dev/null || true
+    pkill -f "Xvnc ${'$'}VNC_DISPLAY" 2>/dev/null || true
+    pkill -f "openbox" 2>/dev/null || true
+    pkill -f "proot-distro login ${'$'}DISTRO" 2>/dev/null || true
+    echo "[VM] Mencoba reset container ${'$'}DISTRO via proot-distro..."
+    if proot-distro reset "${'$'}DISTRO" 2>&1; then
+      echo "[VM] Container ${'$'}DISTRO berhasil di-reset."
+    else
+      echo "[VM] Fallback: menghapus sisa rootfs & memasang ulang ${'$'}DISTRO..."
+      proot-distro remove "${'$'}DISTRO" >/dev/null 2>&1 || true
+      rm -rf "${'$'}PREFIX/var/lib/proot-distro/installed-rootfs/${'$'}DISTRO" "${'$'}PREFIX/var/lib/proot-distro/containers/${'$'}DISTRO" 2>/dev/null || true
+      proot-distro install "${'$'}DISTRO" || { echo "ERROR: Gagal memasang ulang ${'$'}DISTRO setelah reset."; exit 1; }
+      echo "[VM] Container ${'$'}DISTRO berhasil dipasang ulang."
+    fi
+    ;;
+
   destroy)
     pkill -f "websockify.*${'$'}NOVNC_PORT" 2>/dev/null || true
     pkill -f "Xvnc ${'$'}VNC_DISPLAY" 2>/dev/null || true
     pkill -f "proot-distro login ${'$'}DISTRO" 2>/dev/null || true
     proot-distro remove "${'$'}DISTRO" || true
+    rm -rf "${'$'}PREFIX/var/lib/proot-distro/installed-rootfs/${'$'}DISTRO" "${'$'}PREFIX/var/lib/proot-distro/containers/${'$'}DISTRO" 2>/dev/null || true
     echo "[VM] Distro ${'$'}DISTRO telah dihapus."
     ;;
 
@@ -1245,6 +1298,10 @@ esac
         scope.launch { destroyVm() }
     }
 
+    fun repairOrResetContainerAsync() {
+        scope.launch { repairOrResetContainer() }
+    }
+
     suspend fun startOrProvisionVm(
         context: Context = JarvisApp.instance,
         distro: VmDistro = _status.value.distro,
@@ -1439,6 +1496,51 @@ esac
             lastError = null
         )
         ToolResult("ok", result = "Komputer Virtual (${current.distro.displayName}) telah dihapus.")
+    }
+
+    suspend fun repairOrResetContainer(): ToolResult = withContext(Dispatchers.IO) {
+        ensurePrefsLoaded()
+        if (_status.value.state == VmState.PROVISIONING) {
+            cancelRequested = true
+            _status.value = _status.value.copy(statusDetail = "Membatalkan setup sebelum reset container...")
+            val waitUntil = System.currentTimeMillis() + 20_000L
+            while (provisioningMutex.isLocked && System.currentTimeMillis() < waitUntil) {
+                delay(300)
+            }
+            sendVmKillSignal()
+            delay(800)
+        }
+        val current = _status.value
+        _status.value = current.copy(
+            state = VmState.PROVISIONING,
+            statusDetail = "Memperbaiki / mereset container ${current.distro.displayName}...",
+            lastError = null
+        )
+        appendLog("SYSTEM", "Memperbaiki / mereset container ${current.distro.displayName} (mengatasi deadlock 'already exists')...")
+        appendLog("VM", "$ andra_vm.sh reset ${current.distro.id}")
+        val (rc, out) = invokeTermuxVmScript(
+            "reset",
+            current.distro,
+            timeoutMs = 300_000L,
+            onPartialOutput = makeLiveLogStreamer()
+        )
+        if (out.isNotBlank()) appendLog("VM", out.takeLast(1200), isError = rc != 0)
+        return@withContext if (rc == 0) {
+            _status.value = _status.value.copy(
+                state = VmState.STOPPED,
+                statusDetail = "Container selesai diperbaiki — siap dimulai",
+                lastError = null
+            )
+            ToolResult("ok", result = "Container ${current.distro.displayName} berhasil diperbaiki/di-reset.")
+        } else {
+            val errMsg = out.takeLast(500).ifBlank { "Exit code $rc" }
+            _status.value = _status.value.copy(
+                state = VmState.ERROR,
+                statusDetail = "Reset container gagal",
+                lastError = errMsg
+            )
+            ToolResult("error", message = "Gagal memperbaiki container ${current.distro.displayName}: $errMsg")
+        }
     }
 
     suspend fun installBrowser(): ToolResult = withContext(Dispatchers.IO) {

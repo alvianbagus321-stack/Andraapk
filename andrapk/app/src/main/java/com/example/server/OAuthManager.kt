@@ -89,7 +89,19 @@ object OAuthManager {
         return proto?.split(",")?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() } ?: "http"
     }
 
-    /** host diambil dari header "host" request agar sesuai domain tunnel/LAN klien. */
+    /**
+     * Deteksi host publik. Saat request datang melalui proxy permanen (Vercel / Cloudflare / Tailscale),
+     * header X-Forwarded-Host dipakai agar issuer & OAuth endpoints tetap memakai domain permanen.
+     */
+    fun detectHost(headers: Map<String, String>, fallbackPort: Int): String {
+        val forwarded = headers["x-forwarded-host"] ?: headers["X-Forwarded-Host"]
+        val cleanForwarded = forwarded?.split(",")?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanForwarded != null) return cleanForwarded
+        val host = headers["host"] ?: headers["Host"]
+        return host?.trim()?.takeIf { it.isNotEmpty() } ?: "127.0.0.1:$fallbackPort"
+    }
+
+    /** host diambil dari header X-Forwarded-Host atau "host" agar sesuai domain permanen/tunnel/LAN. */
     fun metadata(host: String, scheme: String = "http"): JSONObject {
         val base = "$scheme://$host"
         return JSONObject().apply {

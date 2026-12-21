@@ -23,6 +23,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.UiElementInfo
+import com.example.ui.components.SlatePrimaryButton
+import com.example.ui.components.SlateSecondaryButton
 import com.example.ui.theme.*
 
 private val SandboxCardBorder = BorderStroke(1.dp, JarvisBorder)
@@ -51,8 +53,29 @@ fun JarvisSandboxScreen(viewModel: JarvisViewModel) {
             .fillMaxSize()
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(top = 14.dp, bottom = GlassSpacing.FloatingNavClearance)
+        contentPadding = PaddingValues(top = 12.dp, bottom = GlassSpacing.FloatingNavClearance)
     ) {
+        item(key = "sandbox_header", contentType = "header") {
+            Column(modifier = Modifier.padding(top = 2.dp, bottom = 4.dp)) {
+                Text(
+                    text = "SANDBOX · UI AUTOMATION",
+                    color = JarvisTextTertiary,
+                    fontSize = 10.5.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 1.2.sp
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Sandbox",
+                    color = JarvisTextPrimary,
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.5).sp
+                )
+            }
+        }
+
         if (lastResult != null) {
             item(key = "sandbox_result", contentType = "banner") {
                 Card(
@@ -140,29 +163,19 @@ private fun SandboxInspectorCard(
         border = SandboxCardBorder
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.Search, contentDescription = null, tint = JarvisTextPrimary, modifier = Modifier.size(18.dp))
                     Text("Inspeksi Hirarki UI", style = MaterialTheme.typography.titleMedium, color = JarvisTextPrimary)
-                    Text("Pindai node interaktif via AccessibilityService", style = MaterialTheme.typography.bodySmall, color = JarvisTextSecondary)
                 }
-                Spacer(modifier = Modifier.width(10.dp))
-                Button(
-                    onClick = { viewModel.inspectScreen() },
-                    colors = ButtonDefaults.buttonColors(containerColor = JarvisCyan, contentColor = JarvisOnPrimary),
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                    modifier = Modifier.height(38.dp),
-                    enabled = !isExecuting
-                ) {
-                    Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text("Pindai", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
+                Text("Pindai node interaktif Accessibility", style = MaterialTheme.typography.bodySmall, color = JarvisTextSecondary)
             }
+            SlatePrimaryButton(
+                text = "Pindai",
+                onClick = { viewModel.inspectScreen() },
+                enabled = !isExecuting,
+                modifier = Modifier.fillMaxWidth()
+            )
 
             if (inspectedElements.isNotEmpty()) {
                 Text(
@@ -218,63 +231,56 @@ private fun SandboxTapGestureCard(
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Ketuk & Gestur", style = MaterialTheme.typography.titleMedium, color = JarvisTextPrimary)
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = tapX,
                     onValueChange = onTapXChange,
-                    label = { Text("X", fontSize = 11.sp) },
+                    label = { Text("X", fontSize = 11.sp, fontFamily = FontFamily.Monospace) },
+                    textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace),
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(GlassRadius.Small),
                     singleLine = true
                 )
                 OutlinedTextField(
                     value = tapY,
                     onValueChange = onTapYChange,
-                    label = { Text("Y", fontSize = 11.sp) },
+                    label = { Text("Y", fontSize = 11.sp, fontFamily = FontFamily.Monospace) },
+                    textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace),
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(GlassRadius.Small),
                     singleLine = true
                 )
-                Button(
+                SlatePrimaryButton(
+                    text = "Tap",
                     onClick = {
                         val x = tapX.toFloatOrNull() ?: 540f
                         val y = tapY.toFloatOrNull() ?: 1200f
                         viewModel.testTapCoordinates(x, y)
                     },
-                    modifier = Modifier
-                        .align(Alignment.CenterVertically)
-                        .height(50.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = JarvisCyan, contentColor = JarvisOnPrimary),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Text("Tap (X,Y)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
+                    height = 48.dp
+                )
             }
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = targetElementId,
                     onValueChange = onTargetIdChange,
                     label = { Text("Target Element ID / ViewID", fontSize = 11.sp) },
+                    textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace),
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(GlassRadius.Small),
                     singleLine = true
                 )
-                Button(
+                SlateSecondaryButton(
+                    text = "Tap ID",
                     onClick = {
                         if (targetElementId.isNotBlank()) {
                             viewModel.testTapElement(targetElementId)
                         }
                     },
-                    modifier = Modifier
-                        .align(Alignment.CenterVertically)
-                        .height(50.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = JarvisSurfaceElevated, contentColor = JarvisTextPrimary),
-                    shape = RoundedCornerShape(8.dp),
-                    enabled = targetElementId.isNotBlank()
-                ) {
-                    Text("Tap ID", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
+                    enabled = targetElementId.isNotBlank(),
+                    height = 48.dp
+                )
             }
 
             Row(
@@ -282,17 +288,12 @@ private fun SandboxTapGestureCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Swipe: (500, 1500) -> (500, 500)", color = JarvisTextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                OutlinedButton(
+                Text("Swipe (500,1500 → 500,500)", color = JarvisTextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                SlateSecondaryButton(
+                    text = "Swipe Up",
                     onClick = { viewModel.testSwipe(500f, 1500f, 500f, 500f, 300L) },
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = JarvisTextPrimary),
-                    border = SandboxCardBorder,
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Icon(Icons.Default.SwipeUp, contentDescription = null, tint = JarvisCyan, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Swipe Up", fontSize = 12.sp)
-                }
+                    height = 38.dp
+                )
             }
         }
     }
@@ -326,18 +327,12 @@ private fun SandboxTextInputCard(
                 singleLine = true
             )
 
-            Button(
+            SlatePrimaryButton(
+                text = "Terapkan Teks",
+                icon = Icons.Default.Keyboard,
                 onClick = { viewModel.testTypeText(targetElementId.ifBlank { null }, textInput) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(42.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = JarvisEmerald, contentColor = JarvisOnPrimary),
-                shape = RoundedCornerShape(8.dp)
-            ) {
-                Icon(Icons.Default.Keyboard, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Terapkan Teks", fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
-            }
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }
@@ -359,33 +354,24 @@ private fun SandboxSystemKeysCard(viewModel: JarvisViewModel) {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedButton(
+                SlateSecondaryButton(
+                    text = "HOME",
                     onClick = { viewModel.testPressKey("HOME") },
-                    modifier = Modifier.weight(1f).height(40.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = JarvisTextPrimary),
-                    border = SandboxCardBorder,
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Text("HOME", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                }
-                OutlinedButton(
+                    modifier = Modifier.weight(1f),
+                    height = 42.dp
+                )
+                SlateSecondaryButton(
+                    text = "BACK",
                     onClick = { viewModel.testPressKey("BACK") },
-                    modifier = Modifier.weight(1f).height(40.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = JarvisTextPrimary),
-                    border = SandboxCardBorder,
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Text("BACK", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                }
-                OutlinedButton(
+                    modifier = Modifier.weight(1f),
+                    height = 42.dp
+                )
+                SlateSecondaryButton(
+                    text = "RECENTS",
                     onClick = { viewModel.testPressKey("RECENTS") },
-                    modifier = Modifier.weight(1f).height(40.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = JarvisTextPrimary),
-                    border = SandboxCardBorder,
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Text("RECENTS", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                }
+                    modifier = Modifier.weight(1f),
+                    height = 42.dp
+                )
             }
         }
     }

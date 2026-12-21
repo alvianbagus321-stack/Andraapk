@@ -6,7 +6,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
+import android.content.pm.ApplicationInfo
 import android.hardware.camera2.CameraManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -70,11 +72,11 @@ object ToolManager {
         CustomTool(
             id = "type_text",
             name = "Ketik Teks",
-            description = "Mengetikkan teks secara otomatis pada input field yang sedang aktif atau target element ID",
+            description = "Mengetikkan teks secara otomatis pada input field yang sedang aktif atau target element ID (mendukung verifikasi teks & fallback paste/Shizuku untuk WebView)",
             category = "Input & Form",
             scriptType = ToolScriptType.ACCESSIBILITY,
             command = "type_text",
-            parametersSchema = """{"text": "Halo Dunia", "element_id": "opsional_id"}""",
+            parametersSchema = """{"text": "Halo Dunia", "element_id": "opsional_id", "verify_text": false}""",
             riskLevel = ToolRiskLevel.LOW,
             isEnabled = true,
             isBuiltIn = true
@@ -104,9 +106,21 @@ object ToolManager {
             isBuiltIn = true
         ),
         CustomTool(
+            id = "hold_and_drag",
+            name = "Tahan & Seret (Hold and Drag)",
+            description = "Menahan jari di (x1, y1) selama hold_ms lalu menyeretnya ke (x2, y2) dalam move_ms tanpa melepas sentuhan — cocok untuk drag-and-drop elemen di Canva, launcher, atau slider",
+            category = "Gestur & Navigasi",
+            scriptType = ToolScriptType.ACCESSIBILITY,
+            command = "hold_and_drag",
+            parametersSchema = """{"x1": 360, "y1": 800, "hold_ms": 600, "x2": 360, "y2": 400, "move_ms": 400}""",
+            riskLevel = ToolRiskLevel.LOW,
+            isEnabled = true,
+            isBuiltIn = true
+        ),
+        CustomTool(
             id = "press_key",
             name = "Tekan Tombol Sistem",
-            description = "Menekan tombol navigasi sistem seperti BACK, HOME, RECENTS, ENTER, VOLUME_UP, VOLUME_DOWN",
+            description = "Menekan tombol sistem/editing: BACK, HOME, RECENTS, NOTIFICATIONS, QUICK_SETTINGS, POWER, LOCK, ENTER, SEARCH, BACKSPACE/DEL, TAB, SPACE, ESCAPE, VOLUME_UP, VOLUME_DOWN, PAGE_UP, PAGE_DOWN, DPAD_UP/DOWN/LEFT/RIGHT/CENTER, COPY, PASTE, SELECT_ALL",
             category = "Sistem & Navigasi",
             scriptType = ToolScriptType.ACCESSIBILITY,
             command = "press_key",
@@ -310,11 +324,11 @@ object ToolManager {
         CustomTool(
             id = "ocr_screenshot",
             name = "OCR Screenshot (Baca Teks Layar)",
-            description = "Satu langkah: tangkap layar lalu langsung membaca SEMUA teksnya (OCR on-device). Cara termudah membaca soal/chat/pesan yang tampil di layar — termasuk konten TANPA elemen UI (remote desktop, game, WebView, video). Gunakan ini alih-alih screenshot+decode_image bila yang dibutuhkan hanya teksnya",
+            description = "Satu langkah: tangkap layar lalu langsung membaca SEMUA teksnya beserta bounding box {text,x,y,w,h} dalam skala display (OCR on-device).",
             category = "Inspeksi & Visi",
             scriptType = ToolScriptType.ACCESSIBILITY,
             command = "ocr_screenshot",
-            parametersSchema = "{}",
+            parametersSchema = """{"include_boxes": true, "hide_overlay": true}""",
             riskLevel = ToolRiskLevel.SAFE,
             isEnabled = true,
             isBuiltIn = true
@@ -634,11 +648,11 @@ object ToolManager {
         CustomTool(
             id = "list_apps",
             name = "Daftar Aplikasi Terinstal",
-            description = "Mengambil daftar aplikasi terinstal pada perangkat",
+            description = "Mengambil daftar aplikasi terinstal pada perangkat dengan filter pencarian & opsi tampilkan aplikasi sistem",
             category = "Sistem & Navigasi",
             scriptType = ToolScriptType.CUSTOM_LOGIC,
             command = "list_apps",
-            parametersSchema = "{}",
+            parametersSchema = """{"query": "", "include_system": false}""",
             riskLevel = ToolRiskLevel.SAFE,
             isEnabled = true,
             isBuiltIn = true
@@ -718,10 +732,10 @@ object ToolManager {
         CustomTool(
             id = "dumpsys_window",
             name = "Info Window Aktif (dumpsys)",
-            description = "Menampilkan window yang sedang fokus, rotasi display, dan dimensi layar via dumpsys window — untuk diagnosa orientasi dan memastikan app target benar-benar di depan",
+            description = "Menampilkan window yang sedang fokus, rotasi display, dan dimensi layar via dumpsys window (dengan fallback Shizuku & display metrics bila SELinux membatasi shell biasa)",
             category = "Sistem & Navigasi",
-            scriptType = ToolScriptType.SHELL,
-            command = "dumpsys window 2>/dev/null | grep -E 'mCurrentFocus|mFocusedApp|mRotation|mDisplayWidth|mDisplayHeight' | head -20",
+            scriptType = ToolScriptType.CUSTOM_LOGIC,
+            command = "dumpsys_window",
             parametersSchema = """{}""",
             riskLevel = ToolRiskLevel.SAFE,
             isEnabled = true,
@@ -946,11 +960,11 @@ object ToolManager {
         CustomTool(
             id = "github_tool_read_docs",
             name = "Baca SKILL.md / README Tool GitHub",
-            description = "Membaca dokumentasi SKILL.md, sub-skill, atau README.md tersimpan dari tool GitHub yang sudah diinstal agar AI mengikuti aturan resmi penggunaannya",
+            description = "Membaca dokumentasi SKILL.md, sub-skill, atau README.md tersimpan dari tool GitHub (mendukung query & paginasi offset/limit)",
             category = "GitHub & Skills",
             scriptType = ToolScriptType.CUSTOM_LOGIC,
             command = "github_tool_read_docs",
-            parametersSchema = """{"id": "remotion_skills", "file": "", "query": ""}""",
+            parametersSchema = """{"id": "remotion_skills", "file": "", "query": "", "offset": 0, "limit": 8000}""",
             riskLevel = ToolRiskLevel.SAFE,
             isEnabled = true,
             isBuiltIn = true
@@ -994,11 +1008,11 @@ object ToolManager {
         CustomTool(
             id = "mcp_list_tools",
             name = "Daftar Tool Server MCP",
-            description = "Melihat semua remote tool beserta skema argumen JSON pada sebuah server MCP yang terhubung (mis. server_id: 'canva', 'github', 'notion', 'figma', 'context7')",
+            description = "Melihat semua remote tool pada server MCP yang terhubung (mendukung mode compact & paginasi offset/limit agar output tidak terpotong)",
             category = "MCP",
             scriptType = ToolScriptType.CUSTOM_LOGIC,
             command = "mcp_list_tools",
-            parametersSchema = """{"server_id": "canva"}""",
+            parametersSchema = """{"server_id": "canva", "compact": false, "offset": 0, "limit": 40}""",
             riskLevel = ToolRiskLevel.SAFE,
             isEnabled = true,
             isBuiltIn = true
@@ -1287,7 +1301,7 @@ object ToolManager {
                 when (lower) {
                     "read_screen", "screenshot", "screenshot_annotated", "screenshot_list", "ocr_screenshot" ->
                         if (!custom.allowReadScreen) return Pair(false, "Izin Baca Layar dinonaktifkan di setelan kustom.")
-                    "tap", "swipe" -> if (!custom.allowTapSwipe) return Pair(false, "Izin Tap & Swipe dinonaktifkan di setelan kustom.")
+                    "tap", "swipe", "hold_and_drag" -> if (!custom.allowTapSwipe) return Pair(false, "Izin Tap & Swipe dinonaktifkan di setelan kustom.")
                     "type_text", "send_text" -> if (!custom.allowTypeText) return Pair(false, "Izin Ketik Teks dinonaktifkan di setelan kustom.")
                     "open_app" -> if (!custom.allowOpenApp) return Pair(false, "Izin Buka Aplikasi dinonaktifkan di setelan kustom.")
                     "shell", "termux_command", "terminal_exec", "terminal_bg_start", "terminal_bg_input", "terminal_bg_stop", "terminal_reset" ->
@@ -1419,9 +1433,17 @@ object ToolManager {
                         val gridNote = if (shot.annotated && shot.elementsSummary.isNotBlank()) "\n${shot.elementsSummary}" else ""
                         val extraMap = mutableMapOf<String, Any?>("screenshot_b64" to shot.base64)
                         if (shot.savedPath != null) extraMap["screenshot_path"] = shot.savedPath
+                        val metrics = ScreenshotManager.getScreenMetrics(context)
+                        val scaleNote = if (shot.width != metrics.widthPixels || shot.height != metrics.heightPixels) {
+                            val sx = String.format(java.util.Locale.US, "%.3f", metrics.widthPixels.toFloat() / shot.width.coerceAtLeast(1))
+                            val sy = String.format(java.util.Locale.US, "%.3f", metrics.heightPixels.toFloat() / shot.height.coerceAtLeast(1))
+                            " | display ${metrics.widthPixels}x${metrics.heightPixels}, scaleX=$sx, scaleY=$sy"
+                        } else {
+                            " | display ${metrics.widthPixels}x${metrics.heightPixels}, scale=1.000"
+                        }
                         return@withContext ToolResult(
                             status = "ok",
-                            result = "🖼️ Tangkapan layar OK (${shot.width}x${shot.height}, ${shot.source}). Dikirim ke visi AI.$savedNote$gridNote",
+                            result = "🖼️ Tangkapan layar OK (${shot.width}x${shot.height}$scaleNote, ${shot.source}). Dikirim ke visi AI.$savedNote$gridNote",
                             extra = extraMap
                         )
                     } else {
@@ -1440,6 +1462,7 @@ object ToolManager {
                         }
                     }
                 } else if (cmdLower == "ocr_screenshot") {
+                    val includeBoxes = params.optBoolean("include_boxes", true)
                     val (shot, err) = ScreenshotManager.captureForAgent(
                         context = context,
                         hideOverlay = params.optBoolean("hide_overlay", true),
@@ -1448,21 +1471,45 @@ object ToolManager {
                     )
                     val base64 = shot?.base64
                     return@withContext if (base64 != null) {
-                        val text = runCatching {
+                        ImageDecodeManager.rememberScreenshot(base64)
+                        val metrics = ScreenshotManager.getScreenMetrics(context)
+                        val ocrRes = runCatching {
                             val bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
                             val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                             if (bmp == null) null
                             else {
-                                val r = com.example.quiz.OcrEngine.recognize(bmp)
+                                val sx = metrics.widthPixels.toFloat() / bmp.width.coerceAtLeast(1)
+                                val sy = metrics.heightPixels.toFloat() / bmp.height.coerceAtLeast(1)
+                                val r = com.example.quiz.OcrEngine.recognizeWithBoxes(bmp)
+                                val dims = Triple(bmp.width, bmp.height, Pair(sx, sy))
                                 bmp.recycle()
-                                r.getOrNull()
+                                r.getOrNull()?.let { boxes -> Pair(boxes, dims) }
                             }
                         }.getOrNull()
-                        if (text.isNullOrBlank()) {
+                        val boxes = ocrRes?.first.orEmpty()
+                        if (boxes.isEmpty()) {
                             ToolResult("ok", result = "OCR tidak menemukan teks pada tangkapan. Layar mungkin berisi gambar tanpa teks, atau tangkapan kosong/hitam (coba ulangi, atau gunakan tool screenshot).")
                         } else {
-                            val shown = text.take(4000) + if (text.length > 4000) "\n...(+${text.length - 4000} karakter lagi)" else ""
-                            ToolResult("ok", result = "🔤 Teks di layar (OCR satu langkah):\n$shown")
+                            val (bw, bh, scalePair) = ocrRes!!.second
+                            val (sx, sy) = scalePair
+                            val fullText = boxes.joinToString("\n") { it.text }
+                            val shown = fullText.take(3500) + if (fullText.length > 3500) "\n...(+${fullText.length - 3500} karakter lagi)" else ""
+                            val boxJson = if (includeBoxes) {
+                                val arr = JSONArray()
+                                for (bb in boxes.take(80)) {
+                                    arr.put(
+                                        JSONObject().apply {
+                                            put("text", bb.text)
+                                            put("x", (bb.left * sx).toInt())
+                                            put("y", (bb.top * sy).toInt())
+                                            put("w", ((bb.right - bb.left) * sx).toInt().coerceAtLeast(0))
+                                            put("h", ((bb.bottom - bb.top) * sy).toInt().coerceAtLeast(0))
+                                        }
+                                    )
+                                }
+                                "\n\nBounding boxes (skala display ${metrics.widthPixels}x${metrics.heightPixels}, dari bitmap ${bw}x${bh}):\n$arr"
+                            } else ""
+                            ToolResult("ok", result = "🔤 Teks di layar (OCR satu langkah):\n$shown$boxJson")
                         }
                     } else {
                         ToolResult("error", message = err ?: "Gagal mengambil screenshot.")
@@ -1503,10 +1550,27 @@ object ToolManager {
                     }
 
                     service.tapCoordinates(targetX, targetY)
+                } else if (cmdLower == "hold_and_drag" || cmdLower == "long_press_drag") {
+                    val metrics = ScreenshotManager.getScreenMetrics(context)
+                    val screenW = metrics.widthPixels.toFloat()
+                    val screenH = metrics.heightPixels.toFloat()
+                    val x1 = params.optDouble("x1", (screenW * 0.5).toDouble()).toFloat().let { if (it in 0.001f..1.0f) it * screenW else it }
+                    val y1 = params.optDouble("y1", (screenH * 0.5).toDouble()).toFloat().let { if (it in 0.001f..1.0f) it * screenH else it }
+                    val x2 = params.optDouble("x2", (screenW * 0.5).toDouble()).toFloat().let { if (it in 0.001f..1.0f) it * screenW else it }
+                    val y2 = params.optDouble("y2", (screenH * 0.25).toDouble()).toFloat().let { if (it in 0.001f..1.0f) it * screenH else it }
+                    service.holdAndDrag(
+                        x1 = x1,
+                        y1 = y1,
+                        holdMs = params.optLong("hold_ms", 600L),
+                        x2 = x2,
+                        y2 = y2,
+                        moveMs = params.optLong("move_ms", 400L)
+                    )
                 } else if (params.has("text") || params.has("value")) {
                     val text = params.optString("text", params.optString("value", ""))
                     val elId = if (params.has("element_id") && !params.isNull("element_id")) params.getString("element_id") else null
-                    service.typeText(elId, text)
+                    val verifyText = params.optBoolean("verify_text", false)
+                    service.typeText(elId, text, verifyText)
                 } else if (params.has("x1") || params.has("y1")) {
                     val metrics = ScreenshotManager.getScreenMetrics(context)
                     val screenW = metrics.widthPixels.toFloat()
@@ -1698,18 +1762,45 @@ object ToolManager {
             }
 
             "get_current_app" -> {
-                val currentPkg = JarvisAccessibilityService.currentApp.value.ifBlank { "com.example" }
-                ToolResult("ok", result = "📱 Aplikasi aktif saat ini: $currentPkg")
+                val service = JarvisAccessibilityService.instance
+                val rawPkg = service?.foregroundPackageName() ?: JarvisAccessibilityService.currentApp.value
+                val nonImePkg = service?.foregroundNonImePackageName()
+                    ?: JarvisAccessibilityService.lastNonImeApp.value.takeIf { it.isNotBlank() && it != "Unknown" }
+                    ?: rawPkg
+                val imeOpen = service?.isImePackage(rawPkg) == true
+                val note = if (imeOpen && rawPkg != nonImePkg) " (keyboard/IME aktif: $rawPkg)" else ""
+                ToolResult("ok", result = "📱 Aplikasi aktif saat ini: ${nonImePkg.ifBlank { "Unknown" }}$note")
             }
 
             "list_apps" -> {
                 try {
                     val pm = context.packageManager
+                    val query = params.optString("query", "").trim()
+                    val includeSystem = params.optBoolean("include_system", false)
                     val packages = pm.getInstalledApplications(android.content.pm.PackageManager.GET_META_DATA)
-                    val appList = packages.take(50).joinToString("\n") { app ->
+                    val filtered = packages.filter { app ->
+                        val isSys = (app.flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
+                            (app.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
+                        if (!includeSystem && isSys) return@filter false
+                        if (query.isNotBlank()) {
+                            val label = pm.getApplicationLabel(app).toString()
+                            label.contains(query, ignoreCase = true) ||
+                                app.packageName.contains(query, ignoreCase = true)
+                        } else true
+                    }.sortedBy { pm.getApplicationLabel(it).toString().lowercase() }
+                    val appList = filtered.take(80).joinToString("\n") { app ->
                         "- ${pm.getApplicationLabel(app)} (${app.packageName})"
                     }
-                    ToolResult("ok", result = "📦 Daftar Aplikasi Terinstal (50 teratas):\n$appList")
+                    val filterDesc = buildString {
+                        if (!includeSystem) append("non-sistem") else append("semua")
+                        if (query.isNotBlank()) append(", filter='$query'")
+                    }
+                    if (filtered.isEmpty()) {
+                        ToolResult("ok", result = "📦 Tidak ada aplikasi yang cocok ($filterDesc).")
+                    } else {
+                        val more = if (filtered.size > 80) "\n... (+${filtered.size - 80} aplikasi lainnya)" else ""
+                        ToolResult("ok", result = "📦 Daftar Aplikasi (${filtered.size} ditemukan, $filterDesc):\n$appList$more")
+                    }
                 } catch (e: Exception) {
                     ToolResult("error", message = "Gagal mengambil daftar aplikasi: ${e.message}")
                 }
@@ -1758,13 +1849,48 @@ object ToolManager {
             "battery" -> {
                 try {
                     val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
-                    val level = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-                    val isCharging = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        val status = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_STATUS)
-                        status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
-                    } else false
-                    val chargingStr = if (isCharging) "Sedang di-charge ⚡" else "Menggunakan baterai"
-                    ToolResult("ok", result = "🔋 Status Baterai: $level% ($chargingStr)")
+                    val sticky = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                    val rawLevel = sticky?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+                    val rawScale = sticky?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+                    val level = if (rawLevel >= 0 && rawScale > 0) (rawLevel * 100) / rawScale
+                        else bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                    val statusInt = sticky?.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                        ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_STATUS) else -1
+                    val statusStr = when (statusInt) {
+                        BatteryManager.BATTERY_STATUS_CHARGING -> "Mengisi daya"
+                        BatteryManager.BATTERY_STATUS_FULL -> "Penuh"
+                        BatteryManager.BATTERY_STATUS_DISCHARGING -> "Menggunakan baterai"
+                        BatteryManager.BATTERY_STATUS_NOT_CHARGING -> "Tidak mengisi"
+                        else -> "Tidak diketahui"
+                    }
+                    val pluggedStr = when (sticky?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) {
+                        BatteryManager.BATTERY_PLUGGED_AC -> "AC"
+                        BatteryManager.BATTERY_PLUGGED_USB -> "USB"
+                        BatteryManager.BATTERY_PLUGGED_WIRELESS -> "Wireless"
+                        else -> "Tidak terhubung charger"
+                    }
+                    val healthStr = when (sticky?.getIntExtra(BatteryManager.EXTRA_HEALTH, -1) ?: -1) {
+                        BatteryManager.BATTERY_HEALTH_GOOD -> "Baik"
+                        BatteryManager.BATTERY_HEALTH_OVERHEAT -> "Overheat"
+                        BatteryManager.BATTERY_HEALTH_DEAD -> "Rusak/Dead"
+                        BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE -> "Over-voltage"
+                        BatteryManager.BATTERY_HEALTH_COLD -> "Terlalu dingin"
+                        else -> "Tidak diketahui"
+                    }
+                    val voltageMv = sticky?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1) ?: -1
+                    val tempTenths = sticky?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE) ?: Int.MIN_VALUE
+                    val voltageStr = if (voltageMv > 0) "${voltageMv} mV" else "N/A"
+                    val tempStr = if (tempTenths != Int.MIN_VALUE) String.format(java.util.Locale.US, "%.1f°C", tempTenths / 10.0) else "N/A"
+                    ToolResult(
+                        "ok",
+                        result = buildString {
+                            appendLine("🔋 Status Baterai: $level% ($statusStr)")
+                            appendLine("- Sumber daya: $pluggedStr")
+                            appendLine("- Kesehatan: $healthStr")
+                            appendLine("- Suhu: $tempStr")
+                            append("- Tegangan: $voltageStr")
+                        }
+                    )
                 } catch (e: Exception) {
                     ToolResult("error", message = "Gagal membaca baterai: ${e.message}")
                 }
@@ -1773,8 +1899,18 @@ object ToolManager {
             "clipboard_read" -> {
                 try {
                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    val text = cm.primaryClip?.getItemAt(0)?.text?.toString() ?: "(Clipboard kosong)"
-                    ToolResult("ok", result = "📋 Isi Clipboard:\n$text")
+                    val clip = cm.primaryClip
+                    val text = clip?.getItemAt(0)?.coerceToText(context)?.toString()
+                    if (!text.isNullOrEmpty()) {
+                        ToolResult("ok", result = "📋 Isi Clipboard:\n$text")
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && (cm.hasPrimaryClip() || clip == null)) {
+                        ToolResult(
+                            "ok",
+                            result = "📋 Clipboard dibatasi oleh Android 10+ (API ${Build.VERSION.SDK_INT}) saat aplikasi tidak berada di fokus foreground — tidak dapat dibaca dari background. Buka aplikasi Andra ke layar depan terlebih dahulu atau gunakan akses Shizuku/ADB."
+                        )
+                    } else {
+                        ToolResult("ok", result = "📋 Isi Clipboard:\n(Clipboard kosong)")
+                    }
                 } catch (e: Exception) {
                     ToolResult("error", message = "Gagal membaca clipboard: ${e.message}")
                 }
@@ -1878,6 +2014,43 @@ object ToolManager {
                 )
             }
 
+            "dumpsys_window" -> {
+                val cmd = "dumpsys window 2>/dev/null | grep -E 'mCurrentFocus|mFocusedApp|mRotation|mDisplayWidth|mDisplayHeight' | head -20"
+                val shellRes = AdbShizukuManager.executeShell(cmd)
+                val shellOut = shellRes.result?.trim().orEmpty()
+                val isShellEmpty = shellRes.status != "ok" ||
+                    shellOut.isBlank() ||
+                    shellOut.contains("tanpa output", ignoreCase = true) ||
+                    shellOut.contains("Permission Denial", ignoreCase = true)
+                if (!isShellEmpty) {
+                    ToolResult("ok", result = "🪟 dumpsys window (shell):\n$shellOut")
+                } else {
+                    val shizukuOut = AdbShizukuManager.dumpsysWindowViaShizuku()?.trim().orEmpty()
+                    if (shizukuOut.isNotBlank()) {
+                        ToolResult("ok", result = "🪟 dumpsys window (via Shizuku):\n$shizukuOut")
+                    } else {
+                        val metrics = ScreenshotManager.getScreenMetrics(context)
+                        val rot = ScreenshotManager.currentRotation(context)
+                        val deg = rot * 90
+                        val orient = if (metrics.widthPixels > metrics.heightPixels) "LANDSCAPE" else "PORTRAIT"
+                        val service = JarvisAccessibilityService.instance
+                        val fgApp = service?.foregroundNonImePackageName()
+                            ?: JarvisAccessibilityService.lastNonImeApp.value.takeIf { it.isNotBlank() && it != "Unknown" }
+                            ?: JarvisAccessibilityService.currentApp.value
+                        ToolResult(
+                            "ok",
+                            result = buildString {
+                                appendLine("🪟 Info Window (fallback — `dumpsys window` diblokir SELinux tanpa Shizuku):")
+                                appendLine("- Aplikasi foreground (non-IME): $fgApp")
+                                appendLine("- Display: ${metrics.widthPixels}x${metrics.heightPixels} px @ ${metrics.densityDpi} dpi")
+                                appendLine("- Rotasi: $deg° ($orient)")
+                                append("- Catatan: Aktifkan Shizuku untuk output penuh `dumpsys window`.")
+                            }
+                        )
+                    }
+                }
+            }
+
             "find_by_text", "wait_for_element" -> {
                 val service = JarvisAccessibilityService.instance
                     ?: return ToolResult("error", message = "Accessibility Service belum aktif di Pengaturan Android.")
@@ -1964,12 +2137,12 @@ object ToolManager {
                 val action = params.optString("action", params.optString("act", "exec")).lowercase().trim()
                 when (action) {
                     "status", "check" -> {
-                        val alive = AdbShizukuManager.isShizukuBinderAlive()
-                        val granted = AdbShizukuManager.shizukuPermissionGranted()
+                        AdbShizukuManager.waitForBinder(800L)
+                        val details = AdbShizukuManager.getDiagnosticDetails(context)
+                        val snap = AdbShizukuManager.refreshShizukuState(context)
                         ToolResult(
                             status = "ok",
-                            result = "🩸 Shizuku binder: ${if (alive) "AKTIF" else "TIDAK AKTIF"} | Izin app: ${if (granted) "DIBERIKAN" else "BELUM"}\n" +
-                                    (if (!alive) "Buka app Shizuku → Start (Wireless Debugging), lalu ulangi." else if (!granted) "Panggil {\"action\":\"permission\"} untuk meminta izin." else "Siap dipakai: {\"command\":\"<perintah adb>\"}")
+                            result = "🩸 Status Shizuku: ${snap.summary}\n\n$details"
                         )
                     }
                     "permission", "grant" -> AdbShizukuManager.requestShizukuPermission()
@@ -2247,7 +2420,9 @@ object ToolManager {
                 val id = params.optString("id", params.optString("name", ""))
                 val file = params.optString("file", params.optString("filename", ""))
                 val query = params.optString("query", "")
-                GitHubToolManager.readToolDocs(id, file, query)
+                val offset = params.optInt("offset", 0)
+                val limit = params.optInt("limit", 8000)
+                GitHubToolManager.readToolDocs(id, file, query, offset, limit)
             }
 
             "github_tool_list" -> {
@@ -2268,7 +2443,10 @@ object ToolManager {
                 if (serverId.isBlank()) {
                     McpClientManager.listServersReport()
                 } else {
-                    McpClientManager.listServerToolsReport(serverId)
+                    val compact = params.optBoolean("compact", false)
+                    val offset = params.optInt("offset", 0)
+                    val limit = params.optInt("limit", 40)
+                    McpClientManager.listServerToolsReport(serverId, compact, offset, limit)
                 }
             }
 

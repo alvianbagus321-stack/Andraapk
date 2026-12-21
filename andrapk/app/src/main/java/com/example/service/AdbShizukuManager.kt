@@ -7,15 +7,30 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.util.Log
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import com.example.JarvisApp
 import com.example.model.ToolResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import rikka.shizuku.Shizuku
 import java.io.BufferedReader
 import java.io.File
 import java.io.InputStreamReader
+import java.util.UUID
 import java.util.concurrent.TimeUnit
+
+data class ShizukuStatusSnapshot(
+    val installed: Boolean = false,
+    val binderAlive: Boolean = false,
+    val isPreV11: Boolean = false,
+    val permissionGranted: Boolean = false,
+    val uid: Int = -1,
+    val version: Int = -1,
+    val summary: String = "Memeriksa status Shizuku…"
+)
 
 /**
  * Handles ADB, Shizuku, Termux Services, Termux:API, and System Shell execution.
@@ -168,41 +183,109 @@ object AdbShizukuManager {
 
     // =====================================================================
     // Shizuku: eksekusi shell level ADB (uid 2000/shell) tanpa root.
-    // Membuka akses pm grant, am force-stop, uiautomator dump, dll yang
-    // diblokir saat shell dijalankan sebagai uid aplikasi biasa.
+    // Menggunakan rikka.shizuku.Shizuku (dependensi resmi libs.shizuku.api 13.1.5)
+    // dengan sticky binder listener & permission listener.
     // =====================================================================
 
-    // ---- Shizuku diakses via REFLECTION: build tetap hijau walau library belum ter-resolve;
-    //      saat library ada di classpath (dideklarasikan di build.gradle), semua jalan normal. ----
+    private const val SHIZUKU_PERM_REQ_CODE = 8765
 
-    private val cachedShizukuClass: Class<*>? by lazy {
-        try {
-            Class.forName("dev.rikka.shizuku.Shizuku")
-        } catch (_: Throwable) {
-            null
+    @Volatile
+    private var shizukuListenersRegistered = false
+
+    private val _shizukuState = MutableStateFlow(ShizukuStatusSnapshot())
+    val shizukuState: StateFlow<ShizukuStatusSnapshot> = _shizukuState.asStateFlow()
+
+    private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
+        Log.i(TAG, "Shizuku binder received")
+        refreshShizukuState()
+    }
+
+    private val binderDeadListener = Shizuku.OnBinderDeadListener {
+        Log.w(TAG, "Shizuku binder dead")
+        refreshShizukuState()
+    }
+
+    private val permissionResultListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
+        if (requestCode == SHIZUKU_PERM_REQ_CODE) {
+            Log.i(TAG, "Shizuku permission result: ${grantResult == PackageManager.PERMISSION_GRANTED}")
+            refreshShizukuState()
         }
     }
 
-    private fun shizukuClass(): Class<*>? = cachedShizukuClass
+    /**
+     * Daftarkan sticky binder listener, dead listener, dan permission listener Shizuku.
+     * Aman dipanggil berkali-kali (idempoten). Panggil dari Application.onCreate() / MainActivity.
+     */
+    fun initShizukuListeners(context: Context = JarvisApp.instance) {
+        if (!shizukuListenersRegistered) {
+            shizukuListenersRegistered = true
+            try {
+                Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
+                Shizuku.addBinderDeadListener(binderDeadListener)
+                Shizuku.addRequestPermissionResultListener(permissionResultListener)
+            } catch (t: Throwable) {
+                Log.w(TAG, "Gagal memasang listener Shizuku: ${t.message}")
+                shizukuListenersRegistered = false
+            }
+        }
+        refreshShizukuState(context)
+    }
+
+    fun refreshShizukuState(context: Context = JarvisApp.instance): ShizukuStatusSnapshot {
+        val installed = isShizukuInstalled(context)
+        val alive = isShizukuBinderAlive()
+        val preV11 = if (alive) runCatching { Shizuku.isPreV11() }.getOrDefault(false) else false
+        val granted = if (alive && !preV11) shizukuPermissionGranted() else false
+        val uid = if (alive) runCatching { Shizuku.getUid() }.getOrDefault(-1) else -1
+        val version = if (alive) runCatching { Shizuku.getVersion() }.getOrDefault(-1) else -1
+        val summary = when {
+            !installed -> "Shizuku belum terpasang (tap Install)"
+            !alive -> "Binder Shizuku belum aktif — buka app Shizuku lalu Start, kemudian tap Cek ulang"
+            preV11 -> "Versi Shizuku terlalu lama (< v11) — perbarui app Shizuku"
+            !granted -> "Izin Shizuku belum diberikan ke app ini — tap Sambungkan untuk meminta izin"
+            else -> "Terhubung — shell level ADB aktif (uid=$uid, v$version)"
+        }
+        val snap = ShizukuStatusSnapshot(
+            installed = installed,
+            binderAlive = alive,
+            isPreV11 = preV11,
+            permissionGranted = granted,
+            uid = uid,
+            version = version,
+            summary = summary
+        )
+        _shizukuState.value = snap
+        return snap
+    }
+
+    fun getDiagnosticDetails(context: Context = JarvisApp.instance): String {
+        val s = refreshShizukuState(context)
+        return buildString {
+            appendLine("package: ${if (s.installed) "INSTALLED" else "MISSING"}")
+            appendLine("pingBinder: ${s.binderAlive}")
+            appendLine("isPreV11: ${s.isPreV11}")
+            appendLine("permission: ${if (s.permissionGranted) "GRANTED" else "DENIED"}")
+            appendLine("uid: ${s.uid}")
+            append("version: ${s.version}")
+        }
+    }
 
     fun isShizukuBinderAlive(): Boolean = try {
-        shizukuClass()?.getMethod("pingBinder")?.invoke(null) as? Boolean ?: false
+        Shizuku.pingBinder()
     } catch (_: Throwable) {
         false
     }
 
     fun shizukuPermissionGranted(): Boolean = try {
-        val v = shizukuClass()?.getMethod("checkSelfPermission")?.invoke(null) as? Int ?: return false
-        v == PackageManager.PERMISSION_GRANTED
+        if (!Shizuku.pingBinder() || Shizuku.isPreV11()) return false
+        Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
     } catch (_: Throwable) {
         false
     }
 
     /**
      * Screenshot level-shell via Shizuku (`screencap -p`): selalu mengikuti rotasi
-     * layar dan tetap menangkap konten FLAG_SECURE (game/app yang melarang screenshot
-     * — hal yang tidak bisa dilakukan MediaProjection/accessibility).
-     * Butuh: Shizuku berjalan + izin diberikan. @return bytes PNG, atau null.
+     * layar dan tetap menangkap konten FLAG_SECURE (game/app yang melarang screenshot).
      */
     fun screencapPng(): ByteArray? {
         if (!isShizukuBinderAlive()) return null
@@ -220,47 +303,69 @@ object AdbShizukuManager {
     }
 
     /**
-     * Picu pengambilan binder Shizuku (via provider/transact) lalu tunggu sampai hidup.
-     * Tanpa ini pingBinder() selalu false karena binder belum pernah di-fetch.
+     * Tunggu binder Shizuku aktif setelah resume / restart layanan Shizuku.
      */
-    fun waitForBinder(timeoutMs: Long = 800L): Boolean {
-        if (shizukuClass() == null) return false
-        if (isShizukuBinderAlive()) return true
+    fun waitForBinder(timeoutMs: Long = 1000L): Boolean {
+        initShizukuListeners()
+        if (isShizukuBinderAlive()) {
+            refreshShizukuState()
+            return true
+        }
         try {
-            shizukuClass()?.getMethod("getBinder")?.invoke(null)
-        } catch (_: Throwable) {}
+            Shizuku.getBinder()
+        } catch (_: Throwable) {
+        }
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
-            if (isShizukuBinderAlive()) return true
-            try { Thread.sleep(120) } catch (_: InterruptedException) { return false }
+            if (isShizukuBinderAlive()) {
+                refreshShizukuState()
+                return true
+            }
+            try {
+                Thread.sleep(100)
+            } catch (_: InterruptedException) {
+                return false
+            }
         }
+        refreshShizukuState()
         return isShizukuBinderAlive()
     }
 
-    /** Status koneksi Shizuku yang SEBENARNYA (bukan sekadar cek app terpasang). */
-    fun diagnose(): String {
-        if (shizukuClass() == null) return "Library Shizuku tidak termuat di APK (perbarui app)"
-        if (!isShizukuBinderAlive()) {
-            return "Belum terhubung - nyalakan Shizuku (Wireless debugging) lalu tap Sambungkan"
+    /** Status koneksi Shizuku yang akurat (membedakan paket, binder, preV11, dan izin). */
+    fun diagnose(context: Context = JarvisApp.instance): String = refreshShizukuState(context).summary
+
+    /**
+     * Minta izin Shizuku bila terhubung tapi belum diizinkan.
+     * @return Pair(permissionGrantedNow, message)
+     */
+    fun requestPermissionWithStatus(context: Context = JarvisApp.instance): Pair<Boolean, String> {
+        initShizukuListeners(context)
+        if (!isShizukuInstalled(context)) {
+            return false to "Shizuku belum terpasang (paket moe.shizuku.privileged.api tidak ditemukan)"
         }
-        if (!shizukuPermissionGranted()) {
-            return "Izin Shizuku belum diberikan ke app ini - tap Sambungkan"
+        if (!waitForBinder(1000L)) {
+            return false to "Binder Shizuku belum aktif (pingBinder=false). Buka app Shizuku → Start, lalu tap Cek ulang"
         }
-        return "Terhubung - shell level ADB aktif"
+        if (runCatching { Shizuku.isPreV11() }.getOrDefault(false)) {
+            return false to "Versi Shizuku terlalu lama (< v11). Perbarui app Shizuku."
+        }
+        if (shizukuPermissionGranted()) {
+            val s = refreshShizukuState(context)
+            return true to s.summary
+        }
+        val requested = shizukuRequestPermission()
+        return if (requested) {
+            false to "Dialog izin Shizuku dibuka — pilih Izinkan, lalu tap Cek ulang"
+        } else {
+            false to "Gagal meminta izin Shizuku. Periksa Shizuku → Application management."
+        }
     }
 
     /** Minta izin Shizuku bila terhubung tapi belum diizinkan. @return true=bisa dipakai sekarang. */
-    fun requestPermissionIfDenied(): Boolean {
-        if (!waitForBinder(800)) return false
-        if (shizukuPermissionGranted()) return true
-        return shizukuRequestPermission()
-    }
+    fun requestPermissionIfDenied(): Boolean = requestPermissionWithStatus().first
 
     /**
-     * Kirim keyevent Android via Shizuku (`input keyevent`). Di app remote desktop
-     * (StarDesk dll) keyevent dari sistem Android diteruskan ke PC sebagai penekanan
-     * tombol keyboard — dipakai untuk menggulung halaman PC (PAGE_UP/PAGE_DOWN)
-     * saat gesture 2 jari tidak mempan. Butuh Shizuku aktif + izin.
+     * Kirim keyevent Android via Shizuku (`input keyevent`).
      */
     fun inputKeyevent(keycode: Int): Boolean {
         if (!waitForBinder(600)) return false
@@ -276,6 +381,36 @@ object AdbShizukuManager {
         }
     }
 
+    /**
+     * Input teks level-ADB via Shizuku (`input text`), berguna sebagai fallback di WebView/kanvas.
+     */
+    fun inputTextViaShizuku(text: String): Boolean {
+        if (!waitForBinder(500) || !shizukuPermissionGranted()) return false
+        val escaped = text.replace(" ", "%s")
+        val proc = shizukuNewProcess(arrayOf("input", "text", escaped)) ?: return false
+        return try {
+            val code = runCatching { proc.waitFor() }.getOrDefault(-1)
+            code == 0
+        } catch (_: Throwable) {
+            false
+        } finally {
+            runCatching { proc.destroy() }
+        }
+    }
+
+    /**
+     * Jalankan `dumpsys window` via Shizuku (uid shell) ketika shell app biasa diblokir SELinux.
+     */
+    fun dumpsysWindowViaShizuku(): String? {
+        if (!waitForBinder(500) || !shizukuPermissionGranted()) return null
+        val res = executeShizukuShell("dumpsys window 2>/dev/null | grep -E 'mCurrentFocus|mFocusedApp|mRotation|mDisplayWidth|mDisplayHeight' | head -20")
+        return if (res.status == "ok" && !res.result.isNullOrBlank() && !res.result.startsWith("(sukses")) {
+            res.result
+        } else {
+            null
+        }
+    }
+
     // ================= TERMUX-ADB (PENGGANTI SHIZUKU) =================
 
     /** Termux-ADB siap? (Termux terpasang + binary adb ada -> setup_adb.sh sudah dijalankan) */
@@ -287,8 +422,6 @@ object AdbShizukuManager {
 
     /**
      * Jalankan `adb shell <cmd>` lewat Termux RUN_COMMAND (pengganti Shizuku).
-     * Output diarahkan ke file di /sdcard/JARVIS agar bisa dibaca app ini.
-     * Syarat: setup_adb.sh sudah dijalankan di Termux (adb connect + allow-external-apps).
      */
     fun termuxAdbShell(cmd: String, outFile: String? = null): Boolean {
         val ctx = JarvisApp.instance
@@ -300,10 +433,46 @@ object AdbShizukuManager {
                 "/data/data/com.termux/files/usr/bin/bash",
                 arrayOf("-c", "adb shell $cmd$redirect")
             )
-            true
         } catch (_: Throwable) {
             false
         }
+    }
+
+    /**
+     * Jalankan perintah di lingkungan Termux asli via `com.termux.RUN_COMMAND` dan baca hasilnya
+     * lewat file IPC di `/sdcard/JARVIS/termux_ipc` (dipakai fallback bila exec langsung terblokir SELinux).
+     */
+    fun runTermuxCommandWithOutput(command: String, timeoutMs: Long = 20_000L): Pair<Int, String>? {
+        val ctx = JarvisApp.instance
+        if (!isTermuxInstalled(ctx) || !isManageStorageGranted()) return null
+        val ipcDir = File(ADB_OUT_DIR, "termux_ipc").apply { mkdirs() }
+        val jobId = UUID.randomUUID().toString().take(8)
+        val outFile = File(ipcDir, "t_${jobId}.out")
+        val rcFile = File(ipcDir, "t_${jobId}.rc")
+        val doneFile = File(ipcDir, "t_${jobId}.done")
+        val script = "export PATH=/data/data/com.termux/files/usr/bin:\$PATH; ($command) > '${outFile.absolutePath}' 2>&1; printf '%s' \"\$?\" > '${rcFile.absolutePath}'; touch '${doneFile.absolutePath}'"
+        val sent = sendTermuxRunCommandIntent(
+            ctx,
+            "/data/data/com.termux/files/usr/bin/bash",
+            arrayOf("-lc", script)
+        )
+        if (!sent) return null
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (doneFile.exists()) {
+                val out = runCatching { outFile.readText() }.getOrDefault("").trim()
+                val rc = runCatching { rcFile.readText().trim().toInt() }.getOrDefault(0)
+                runCatching { outFile.delete(); rcFile.delete(); doneFile.delete() }
+                return rc to out
+            }
+            try {
+                Thread.sleep(200)
+            } catch (_: InterruptedException) {
+                break
+            }
+        }
+        runCatching { outFile.delete(); rcFile.delete(); doneFile.delete() }
+        return null
     }
 
     /** screencap level-ADB via Termux: tembak + tunggu file PNG muncul (maks ~6 dtk). */
@@ -346,33 +515,57 @@ object AdbShizukuManager {
     }
 
     private fun shizukuRequestPermission(): Boolean = try {
-        shizukuClass()?.getMethod("requestPermission", Int::class.javaPrimitiveType)?.invoke(null, 0)
+        Shizuku.requestPermission(SHIZUKU_PERM_REQ_CODE)
         true
-    } catch (_: Throwable) {
+    } catch (t: Throwable) {
+        Log.w(TAG, "Shizuku.requestPermission gagal: ${t.message}")
         false
     }
 
+    /**
+     * Shizuku 13.x: `newProcess(String[] cmd, String[] env, String dir)` bersifat private static
+     * di `rikka.shizuku.Shizuku` — parameter ke-2 bertipe `String[]` (BUKAN Map!).
+     */
     private fun shizukuNewProcess(cmd: Array<String>): Process? = try {
-        shizukuClass()?.getMethod(
+        val method = Shizuku::class.java.getDeclaredMethod(
             "newProcess",
             Array<String>::class.java,
-            Map::class.java,
+            Array<String>::class.java,
             String::class.java
-        )?.invoke(null, cmd, null, null) as? Process
-    } catch (_: Throwable) {
+        )
+        method.isAccessible = true
+        method.invoke(null, cmd, null, null) as? Process
+    } catch (t: Throwable) {
+        Log.w(TAG, "Shizuku.newProcess gagal: ${t.message}")
         null
     }
 
     fun requestShizukuPermission(): ToolResult {
-        if (!isShizukuBinderAlive()) {
-            return ToolResult("error", message =
-                "❌ Shizuku tidak aktif. Buka app Shizuku → Start (via Wireless Debugging) atau jalankan di PC, lalu ulangi.\n" +
-                "Pasang Shizuku: https://shizuku.rikka.app/")
+        val ctx = JarvisApp.instance
+        initShizukuListeners(ctx)
+        if (!isShizukuInstalled(ctx)) {
+            return ToolResult(
+                "error",
+                errorCode = "SHIZUKU_NOT_INSTALLED",
+                message = "❌ Shizuku tidak terpasang di perangkat ini (paket moe.shizuku.privileged.api tidak ditemukan).\n" +
+                    "Pasang dari Play Store atau https://shizuku.rikka.app/"
+            )
+        }
+        if (!waitForBinder(1000L)) {
+            return ToolResult(
+                "error",
+                errorCode = "SHIZUKU_BINDER_DEAD",
+                message = "❌ Shizuku terpasang, tetapi layanan/binder belum aktif (pingBinder=false).\n" +
+                    "Buka app Shizuku → tekan Start (Wireless Debugging atau via PC), lalu ulangi."
+            )
+        }
+        if (shizukuPermissionGranted()) {
+            return ToolResult("ok", result = "✅ Izin Shizuku sudah aktif (uid=${runCatching { Shizuku.getUid() }.getOrDefault(-1)}). Siap menjalankan perintah.")
         }
         return if (shizukuRequestPermission()) {
             ToolResult("ok", result = "🔑 Dialog izin Shizuku diminta — setujui di layar, lalu panggil adb_via_shizuku lagi.")
         } else {
-            ToolResult("error", message = "Gagal meminta izin Shizuku.")
+            ToolResult("error", errorCode = "SHIZUKU_PERMISSION_REQUEST_FAILED", message = "Gagal memanggil dialog izin Shizuku.")
         }
     }
 
@@ -382,23 +575,45 @@ object AdbShizukuManager {
         if (cleanCmd.isEmpty()) {
             return ToolResult("error", message = "Perintah shell tidak boleh kosong")
         }
-        if (!isShizukuBinderAlive()) {
-            return ToolResult("error", errorCode = "SHIZUKU_NOT_ACTIVE", message =
-                "❌ Shizuku tidak aktif / tidak terpasang.\n" +
-                "1. Pasang Shizuku dari Play Store atau https://shizuku.rikka.app/\n" +
-                "2. Buka Shizuku → Start (Wireless Debugging di pengaturan developer, atau via PC)\n" +
-                "3. Panggil {\"action\":\"permission\"} lalu ulangi perintah.")
+        val ctx = JarvisApp.instance
+        initShizukuListeners(ctx)
+        if (!isShizukuInstalled(ctx)) {
+            return ToolResult(
+                "error",
+                errorCode = "SHIZUKU_NOT_INSTALLED",
+                message = "❌ Shizuku tidak terpasang di perangkat ini.\n" +
+                    "Pasang Shizuku dari Play Store atau https://shizuku.rikka.app/"
+            )
+        }
+        if (!waitForBinder(1000L)) {
+            return ToolResult(
+                "error",
+                errorCode = "SHIZUKU_BINDER_DEAD",
+                message = "❌ Shizuku terpasang, tetapi binder belum terhubung (pingBinder=false).\n" +
+                    "Buka app Shizuku → pastikan status Running, lalu tap Sambungkan / Cek ulang di Dashboard Andra Control."
+            )
+        }
+        if (runCatching { Shizuku.isPreV11() }.getOrDefault(false)) {
+            return ToolResult(
+                "error",
+                errorCode = "SHIZUKU_OUTDATED",
+                message = "❌ Versi Shizuku terlalu lama (< v11). Perbarui aplikasi Shizuku."
+            )
         }
         if (!shizukuPermissionGranted()) {
-            return ToolResult("error", errorCode = "SHIZUKU_PERMISSION", message =
-                "❌ Izin Shizuku untuk app ini belum diberikan. Panggil {\"tool\":\"adb_via_shizuku\",\"params\":{\"action\":\"permission\"}} lalu setujui dialognya, kemudian ulangi perintah.")
+            return ToolResult(
+                "error",
+                errorCode = "SHIZUKU_PERMISSION_DENIED",
+                message = "❌ Binder Shizuku aktif, tetapi izin untuk Andra Control belum diberikan (checkSelfPermission != GRANTED).\n" +
+                    "Panggil {\"tool\":\"adb_via_shizuku\",\"params\":{\"action\":\"permission\"}} atau aktifkan di Shizuku → Application management."
+            )
         }
         return try {
             val process = shizukuNewProcess(arrayOf("sh", "-c", cleanCmd))
                 ?: return ToolResult(
                     "error",
-                    errorCode = "SHIZUKU_UNAVAILABLE",
-                    message = "❌ Library Shizuku tidak termuat di build ini. Rebuild APK dengan dependensi shizuku tersedia."
+                    errorCode = "SHIZUKU_NEWPROCESS_FAILED",
+                    message = "❌ Gagal memanggil Shizuku.newProcess(). Pastikan izin Shizuku aktif dan aplikasi sudah diperbarui."
                 )
             val output = StringBuilder()
             val reader = BufferedReader(InputStreamReader(process.inputStream))
@@ -682,26 +897,42 @@ object AdbShizukuManager {
         val cmd = when (act) {
             "install", "add" -> {
                 if (pkg.isBlank()) return ToolResult("error", message = "Nama package tidak boleh kosong untuk install")
-                "pkg install -y $pkg"
+                "/data/data/com.termux/files/usr/bin/pkg install -y $pkg"
             }
-            "update", "upgrade" -> "pkg update -y"
-            "list", "list-installed" -> "pkg list-installed"
+            "update", "upgrade" -> "/data/data/com.termux/files/usr/bin/pkg update -y"
+            "list", "list-installed" -> "/data/data/com.termux/files/usr/bin/pkg list-installed"
             "search", "find" -> {
                 if (pkg.isBlank()) return ToolResult("error", message = "Keyword pencarian package tidak boleh kosong")
-                "pkg search $pkg"
+                "/data/data/com.termux/files/usr/bin/pkg search $pkg"
             }
             "uninstall", "remove" -> {
                 if (pkg.isBlank()) return ToolResult("error", message = "Nama package tidak boleh kosong untuk uninstall")
-                "pkg uninstall -y $pkg"
+                "/data/data/com.termux/files/usr/bin/pkg uninstall -y $pkg"
             }
-            else -> "pkg $act $pkg"
+            else -> "/data/data/com.termux/files/usr/bin/pkg $act $pkg"
         }
 
-        return executeShell(cmd)
+        val direct = executeShell(cmd)
+        val combined = "${direct.result.orEmpty()} ${direct.message.orEmpty()}"
+        if (direct.status == "ok" && !combined.contains("inaccessible or not found", ignoreCase = true)) {
+            return direct
+        }
+        // Fallback resmi: jalankan di dalam proses Termux via com.termux.RUN_COMMAND (bypass isolasi SELinux)
+        val shortCmd = cmd.replace("/data/data/com.termux/files/usr/bin/pkg", "pkg")
+        val viaTermux = runTermuxCommandWithOutput(shortCmd, timeoutMs = 45_000L)
+        if (viaTermux != null) {
+            val (rc, out) = viaTermux
+            return if (rc == 0) {
+                ToolResult("ok", result = if (out.isNotBlank()) out else "(pkg selesai tanpa output)")
+            } else {
+                ToolResult("error", errorCode = "TERMUX_PKG_EXIT_$rc", message = "Exit $rc via Termux RUN_COMMAND:\n$out")
+            }
+        }
+        return direct
     }
 
     /**
-     * Direct Python Execution in Termux
+     * Direct Python Execution in Termux (dengan fallback otomatis via com.termux.RUN_COMMAND)
      */
     fun executeTermuxPython(code: String, filename: String = "script.py"): ToolResult {
         val cleanCode = code.trim()
@@ -709,34 +940,63 @@ object AdbShizukuManager {
             return ToolResult("error", message = "Kode Python tidak boleh kosong")
         }
 
-        // Pre-check: python3 memang tersedia? (hindari error mentah "python3: not found")
-        val probe = executeShell("command -v python3 || command -v python || echo '__NO_PYTHON__'")
-        if (probe.result.isNullOrBlank() || probe.result.contains("__NO_PYTHON__")) {
-            val termuxHint = if (isTermuxInstalled(JarvisApp.instance)) {
-                "Termux terpasang — buka Termux lalu jalankan: pkg install python"
-            } else {
-                "Termux BELUM terpasang di perangkat ini. Pasang dari F-Droid: https://f-droid.org/packages/com.termux/ lalu di Termux jalankan: pkg install python"
-            }
-            return ToolResult(
-                "error",
-                errorCode = "PYTHON_NOT_FOUND",
-                message = "❌ Interpreter python3 tidak ditemukan di shell.\n\n" +
-                        "Cara mengatasi:\n" +
-                        "1. $termuxHint\n" +
-                        "2. Lalu panggil lagi tool ini atau tool 'termux_command'."
-            )
-        }
-
         val context = JarvisApp.instance
         val scriptsDir = File(context.filesDir, "scripts").apply { if (!exists()) mkdirs() }
         val scriptFile = File(scriptsDir, filename.ifBlank { "inline_${System.currentTimeMillis()}.py" })
 
-        return try {
-            scriptFile.writeText(cleanCode)
-            scriptFile.setExecutable(true)
-            executeShell("python3 \"${scriptFile.absolutePath}\"", scriptsDir)
-        } catch (e: Exception) {
-            ToolResult("error", message = "Gagal menjalankan script Python: ${e.message}")
+        // Pre-check di shell lokal
+        val probe = executeShell("command -v python3 || command -v python || ls /data/data/com.termux/files/usr/bin/python3 2>/dev/null || echo '__NO_PYTHON__'")
+        val directAvailable = !probe.result.isNullOrBlank() && !probe.result.contains("__NO_PYTHON__")
+
+        if (directAvailable) {
+            return try {
+                scriptFile.writeText(cleanCode)
+                scriptFile.setExecutable(true)
+                val direct = executeShell("python3 \"${scriptFile.absolutePath}\"", scriptsDir)
+                val combined = "${direct.result.orEmpty()} ${direct.message.orEmpty()}"
+                if (direct.status == "ok" && !combined.contains("inaccessible or not found", ignoreCase = true)) {
+                    direct
+                } else {
+                    runPythonViaTermuxIpc(cleanCode, filename) ?: direct
+                }
+            } catch (e: Exception) {
+                ToolResult("error", message = "Gagal menjalankan script Python: ${e.message}")
+            }
+        }
+
+        // Fallback via Termux RUN_COMMAND (diperlukan bila SELinux memblokir akses /data/data/com.termux dari app)
+        if (isTermuxInstalled(context)) {
+            runPythonViaTermuxIpc(cleanCode, filename)?.let { return it }
+        }
+
+        val termuxHint = if (isTermuxInstalled(context)) {
+            "Termux terpasang — pastikan 'allow-external-apps=true' di ~/.termux/termux.properties, aktifkan izin penyimpanan (termux-setup-storage), lalu jalankan: pkg install python"
+        } else {
+            "Termux BELUM terpasang di perangkat ini. Pasang dari F-Droid: https://f-droid.org/packages/com.termux/ lalu di Termux jalankan: pkg install python"
+        }
+        return ToolResult(
+            "error",
+            errorCode = "PYTHON_NOT_FOUND",
+            message = "❌ Interpreter python3 tidak ditemukan di shell lokal maupun via RUN_COMMAND Termux.\n\n" +
+                "Cara mengatasi:\n" +
+                "1. $termuxHint\n" +
+                "2. Lalu panggil lagi tool ini atau tool 'termux_command'."
+        )
+    }
+
+    private fun runPythonViaTermuxIpc(cleanCode: String, filename: String): ToolResult? {
+        if (!isManageStorageGranted()) return null
+        val sharedDir = File(ADB_OUT_DIR, "termux_ipc").apply { mkdirs() }
+        val safeName = filename.ifBlank { "inline_${System.currentTimeMillis()}.py" }.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val sharedScript = File(sharedDir, safeName)
+        runCatching { sharedScript.writeText(cleanCode) }.getOrNull() ?: return null
+        val viaTermux = runTermuxCommandWithOutput("python3 '${sharedScript.absolutePath}'", timeoutMs = 30_000L)
+        return viaTermux?.let { (rc, out) ->
+            if (rc == 0) {
+                ToolResult("ok", result = if (out.isNotBlank()) out else "(python3 selesai tanpa output)")
+            } else {
+                ToolResult("error", errorCode = "TERMUX_PYTHON_EXIT_$rc", message = "Exit $rc via Termux python3:\n$out")
+            }
         }
     }
 

@@ -926,7 +926,9 @@ object GitHubToolManager {
     suspend fun readToolDocs(
         id: String,
         fileName: String = "",
-        query: String = ""
+        query: String = "",
+        offset: Int = 0,
+        limit: Int = 8000
     ): ToolResult = withContext(Dispatchers.IO) {
         if (!initialized) init()
         val tool = findTool(id)
@@ -956,6 +958,8 @@ object GitHubToolManager {
         }
 
         val rawText = runCatching { targetFile.readText(Charsets.UTF_8) }.getOrDefault("")
+        val safeLimit = limit.coerceIn(500, 12000)
+        val safeOffset = offset.coerceIn(0, rawText.length)
         val output = if (query.isNotBlank()) {
             val matchingLines = rawText.lines().mapIndexedNotNull { idx, line ->
                 if (line.contains(query, ignoreCase = true)) "${idx + 1}: $line" else null
@@ -967,7 +971,11 @@ object GitHubToolManager {
                     matchingLines.take(80).joinToString("\n")
             }
         } else {
-            rawText.take(8000) + if (rawText.length > 8000) "\n... [dipotong dari ${rawText.length} karakter; gunakan parameter 'query' untuk bagian spesifik]" else ""
+            val end = (safeOffset + safeLimit).coerceAtMost(rawText.length)
+            val chunk = rawText.substring(safeOffset, end)
+            chunk + if (end < rawText.length) {
+                "\n... [menampilkan karakter $safeOffset..$end dari ${rawText.length}; gunakan offset=$end, limit=$safeLimit atau parameter 'query']"
+            } else ""
         }
 
         val allNames = tool.docsFiles.joinToString(", ") { File(it).name }

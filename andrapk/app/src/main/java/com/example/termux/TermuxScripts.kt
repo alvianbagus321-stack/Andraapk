@@ -1144,4 +1144,173 @@ echo "   python agent.py \"Cek kapasitas storage HP\""
 echo "=================================================="
 """.trimIndent()
     }
+
+    /**
+     * Setup ALL-IN-ONE Termux (1 command untuk semua fitur Andra Control):
+     *   1. Izin allow-external-apps, storage, dan wake-lock
+     *   2. Paket lengkap (python, sqlite, termux-api, curl, cloudflared, android-tools, proot-distro)
+     *   3. Helper MCP Tunnel (~/mcp/{tunnel,stop,status}.sh)
+     *   4. Agent Python & 3-Layer Tool Registry (~/jarvis-hp/)
+     *   5. Jembatan IPC/VM (/vmbridge.sh + auto-start ~/.bashrc) & helper 'jad' (Termux-ADB)
+     *   6. Self-test koneksi ke server MCP Andra Control
+     *
+     * Diambil via: curl -fsSL http://127.0.0.1:<port>/setup-all.sh | bash
+     */
+    fun getAllInOneSetupScript(token: String, port: Int): String {
+        val safeToken = token.replace("'", "'\\''")
+        return """
+#!/data/data/com.termux/files/usr/bin/bash
+# ==========================================================
+# Andra Control — Setup ALL-IN-ONE Termux (1 Command)
+# Idempoten: aman dijalankan ulang kapan saja.
+# ==========================================================
+set -u
+
+APP_PORT="__PORT__"
+APP_TOKEN='__TOKEN__'
+BASE_URL="http://127.0.0.1:${'$'}APP_PORT"
+
+if [ -z "${'$'}{PREFIX:-}" ] || [ ! -d "${'$'}PREFIX" ]; then
+  echo "[!!] Jalankan script ini DI DALAM Termux (bukan shell lain)."
+  exit 1
+fi
+
+echo "=================================================="
+echo "Andra Control — ALL-IN-ONE Termux Setup"
+echo "=================================================="
+
+echo "[1/6] Mengatur izin Termux & wake-lock..."
+mkdir -p "${'$'}HOME/.termux" /sdcard/JARVIS/termux_ipc /sdcard/JARVIS/vm/ipc 2>/dev/null || true
+touch "${'$'}HOME/.termux/termux.properties"
+grep -q '^allow-external-apps=true' "${'$'}HOME/.termux/termux.properties" 2>/dev/null || \
+  echo 'allow-external-apps=true' >> "${'$'}HOME/.termux/termux.properties"
+termux-reload-settings 2>/dev/null || true
+termux-wake-lock 2>/dev/null || true
+if [ ! -d "${'$'}HOME/storage" ]; then
+  echo "  -> Meminta izin penyimpanan (tekan Izinkan bila muncul popup)..."
+  termux-setup-storage >/dev/null 2>&1 || true
+fi
+
+echo "[2/6] Memasang paket utama Termux..."
+pkg update -y >/dev/null 2>&1 || true
+pkg install -y python sqlite termux-api curl cloudflared android-tools proot-distro || {
+  echo "  [!] Sebagian paket gagal lewat satu perintah — mencoba satu per satu..."
+  for p in python sqlite termux-api curl cloudflared android-tools proot-distro; do
+    pkg install -y "${'$'}p" || echo "  [!] Lewati paket: ${'$'}p"
+  done
+}
+
+echo "[3/6] Menyiapkan helper MCP Tunnel (~/mcp/)..."
+mkdir -p "${'$'}HOME/mcp"
+
+cat > "${'$'}HOME/mcp/tunnel.sh" <<'ZEOF'
+#!/data/data/com.termux/files/usr/bin/bash
+APP_PORT="${'$'}{1:-__PORT__}"
+pkill -f 'cloudflared tunnel' 2>/dev/null || true
+sleep 1
+echo "Menjalankan tunnel ke http://127.0.0.1:${'$'}APP_PORT ..."
+echo "URL https://xxxx.trycloudflare.com akan muncul di bawah (+ /mcp untuk ChatGPT/Claude)."
+cloudflared tunnel --url "http://127.0.0.1:${'$'}APP_PORT" 2>&1 | tee "${'$'}HOME/mcp/tunnel.log"
+ZEOF
+
+cat > "${'$'}HOME/mcp/stop.sh" <<'ZEOF'
+#!/data/data/com.termux/files/usr/bin/bash
+pkill -f 'cloudflared tunnel' 2>/dev/null && echo "Tunnel dihentikan" || echo "Tidak ada tunnel yang berjalan"
+ZEOF
+
+cat > "${'$'}HOME/mcp/status.sh" <<'ZEOF'
+#!/data/data/com.termux/files/usr/bin/bash
+APP_PORT="${'$'}{1:-__PORT__}"
+APP_TOKEN="${'$'}{2:-__TOKEN__}"
+RESP=${'$'}(curl -s -m 5 -X POST "http://127.0.0.1:${'$'}APP_PORT/mcp" \
+  -H "Content-Type: application/json" \
+  -H "X-Local-Token: ${'$'}APP_TOKEN" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","clientInfo":{"name":"termux-selftest"}}}' || true)
+if echo "${'$'}RESP" | grep -q "andra-control"; then
+  echo "[OK] MCP server ONLINE"
+else
+  echo "[!!] MCP server belum merespons di port ${'$'}APP_PORT"
+fi
+if [ -f "${'$'}HOME/mcp/tunnel.log" ] && grep -q "trycloudflare.com" "${'$'}HOME/mcp/tunnel.log" 2>/dev/null; then
+  URL=${'$'}(grep -o 'https://[a-zA-Z0-9-]*\.trycloudflare\.com' "${'$'}HOME/mcp/tunnel.log" | tail -1)
+  echo "[OK] Tunnel aktif: ${'$'}URL/mcp"
+else
+  echo "[--] Tunnel belum berjalan (jalankan: bash ~/mcp/tunnel.sh)"
+fi
+ZEOF
+chmod +x "${'$'}HOME/mcp/"*.sh
+
+echo "[4/6] Memasang Agent Python & 3-Layer Tool Registry (~/jarvis-hp/)..."
+PROJECT_DIR="${'$'}HOME/jarvis-hp"
+mkdir -p "${'$'}PROJECT_DIR/tools/custom"
+for f in agent.py config.py memory.py INSTRUCTION.md requirements.txt \
+         tools/__init__.py tools/android_tools.py tools/termux_tools.py \
+         tools/custom/__init__.py tools/custom/cek_storage.py \
+         tools/custom/buka_youtube.py tools/custom/cek_ram.py; do
+  curl -fsSL "${'$'}BASE_URL/termux/${'$'}f" -o "${'$'}PROJECT_DIR/${'$'}f" 2>/dev/null || echo "  [!] Gagal unduh ${'$'}f (pastikan app ONLINE)"
+done
+if [ -f "${'$'}PROJECT_DIR/requirements.txt" ]; then
+  pip install -q -r "${'$'}PROJECT_DIR/requirements.txt" 2>/dev/null || pip install -q requests 2>/dev/null || true
+fi
+cat > "${'$'}PROJECT_DIR/run.sh" <<'EOF'
+#!/data/data/com.termux/files/usr/bin/bash
+cd "${'$'}HOME/jarvis-hp"
+python agent.py "${'$'}@"
+EOF
+chmod +x "${'$'}PROJECT_DIR/run.sh"
+
+echo "[5/6] Menyiapkan Jembatan IPC/VM & helper 'jad' (Termux-ADB)..."
+cat > "${'$'}PREFIX/bin/jad" <<'HELPER'
+#!/data/data/com.termux/files/usr/bin/bash
+PORT_FILE="${'$'}HOME/.jad_adb_port"
+case "${'$'}{1:-}" in
+  status)     adb devices ;;
+  pair)       adb pair "127.0.0.1:${'$'}2" "${'$'}3" ;;
+  connect)    adb connect "127.0.0.1:${'$'}2" && echo "${'$'}2" > "${'$'}PORT_FILE" ;;
+  reconnect)  p=${'$'}(cat "${'$'}PORT_FILE" 2>/dev/null || true)
+              [ -z "${'$'}p" ] && { echo "Belum ada port tersimpan. Pakai: jad connect <PORT>"; exit 1; }
+              adb connect "127.0.0.1:${'$'}p" && adb devices ;;
+  shell)      shift; adb shell "${'$'}@" ;;
+  key)        adb shell input keyevent "${'$'}2" ;;
+  *) echo "pakai: jad status | jad pair <PORT> <KODE> | jad connect <PORT> | jad reconnect | jad shell <cmd> | jad key <keycode>";;
+esac
+HELPER
+chmod +x "${'$'}PREFIX/bin/jad"
+
+# Jalankan jembatan VM/IPC bila endpoint tersedia & file jembatan sudah ditulis app
+if curl -fsSL "${'$'}BASE_URL/vmbridge.sh" -o "${'$'}HOME/.andra_vmbridge.sh" 2>/dev/null; then
+  bash "${'$'}HOME/.andra_vmbridge.sh" || echo "  [!] Jembatan VM belum siap (buka tab Termux/Komputer Virtual di app dulu)."
+fi
+
+echo "[6/6] Self-test koneksi & ringkasan..."
+for bin in python3 cloudflared adb proot-distro; do
+  if command -v "${'$'}bin" >/dev/null 2>&1; then
+    echo "  [OK] ${'$'}bin tersedia"
+  else
+    echo "  [!!] ${'$'}bin belum terpasang"
+  fi
+done
+
+RESP=${'$'}(curl -s -m 5 -X POST "${'$'}BASE_URL/mcp" \
+  -H "Content-Type: application/json" \
+  -H "X-Local-Token: ${'$'}APP_TOKEN" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","clientInfo":{"name":"termux-all-in-one"}}}' || true)
+if echo "${'$'}RESP" | grep -q "andra-control"; then
+  echo "  [OK] MCP server Andra Control ONLINE di ${'$'}BASE_URL/mcp"
+else
+  echo "  [!] MCP server belum merespons — pastikan app terbuka & status ONLINE."
+fi
+
+echo ""
+echo "=================================================="
+echo "SELESAI! Semua komponen Termux sudah siap."
+echo "=================================================="
+echo "  - Tunnel HTTPS  : bash ~/mcp/tunnel.sh"
+echo "  - Status MCP    : bash ~/mcp/status.sh"
+echo "  - Agent Python  : cd ~/jarvis-hp && ./run.sh \"...\""
+echo "  - ADB (opsional): jad pair <PORT_PAIR> <KODE> && jad connect <PORT>"
+echo "    (Hanya perlu 1x jika pakai Termux-ADB tanpa Shizuku)"
+echo "=================================================="
+""".replace("__PORT__", port.toString()).replace("__TOKEN__", safeToken).trimIndent() + "\n"
+    }
 }

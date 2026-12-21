@@ -36,9 +36,10 @@ object TunnelManager {
 
     private const val TAG = "TunnelManager"
     private const val TERMUX_PACKAGE = "com.termux"
-    private const val RUN_COMMAND_ACTION = "com.termux.service_action.RUN_COMMAND"
+    private const val RUN_COMMAND_ACTION = "com.termux.RUN_COMMAND"
     private const val RUN_COMMAND_PATH = "com.termux.RUN_COMMAND_PATH"
     private const val RUN_COMMAND_ARGUMENTS = "com.termux.RUN_COMMAND_ARGUMENTS"
+    private const val RUN_COMMAND_WORKDIR = "com.termux.RUN_COMMAND_WORKDIR"
     private const val RUN_COMMAND_BACKGROUND = "com.termux.RUN_COMMAND_BACKGROUND"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -83,17 +84,36 @@ object TunnelManager {
      * Log ditulis ke folder eksternal app agar bisa dipantau dari sini.
      */
     fun startTunnel(context: Context, appPort: Int): ToolResult {
+        TunnelConfigStore.init(context)
+        val cfg = TunnelConfigStore.config.value
+
+        if (cfg.mode == TunnelMode.PERMANENT_PROXY && !cfg.isValidPermanentUrl()) {
+            TunnelConfigStore.setSyncState(context, "error", "Permanent Tunnel URL harus diawali https://")
+            return ToolResult(
+                "error",
+                message = "Isi Permanent Tunnel URL yang valid terlebih dahulu (contoh: https://andra-mcp.vercel.app)."
+            )
+        }
+
+        // Mode Named Tunnel / Tailscale Funnel: cukup pakai URL permanen tanpa perlu menjalankan cloudflared
+        if (cfg.mode == TunnelMode.PERMANENT_PROXY && !cfg.autoSyncToProxy) {
+            _isTunnelStarting.value = false
+            _tunnelUrl.value = cfg.normalizedPermanentBaseUrl()
+            TunnelConfigStore.setSyncState(context, "synced", "Mode manual (Named Tunnel / Tailscale)")
+            _tunnelStatus.value = "Aktif (OAuth Ready) — Auto-sync dilewati"
+            return ToolResult("ok", result = "Permanent URL siap dipakai: ${cfg.permanentMcpEndpoint()}")
+        }
+
         if (!isTermuxInstalled(context)) {
             return ToolResult(
                 "error",
-                message = "Termux belum terinstall. Install Termux (F-Droid/GitHub) dulu, jalankan sekali, lalu coba lagi. Tombol Install di kartu Shizuku juga bisa memudahkan."
+                message = "Termux belum terinstall. Install Termux (F-Droid/GitHub) dulu, jalankan sekali, lalu coba lagi."
             )
         }
 
         val dir = context.getExternalFilesDir(null) ?: File(context.filesDir, "tunnel").apply { mkdirs() }
         dir.mkdirs()
         val log = File(dir, "tunnel.log")
-        // Hapus log lama supaya URL yang terbaca pasti milik sesi baru
         try {
             log.delete()
             log.createNewFile()
@@ -102,7 +122,6 @@ object TunnelManager {
         }
         logFile = log
 
-        // Path yang bisa ditulis Termux: absolute path folder eksternal app.
         val logPath = log.absolutePath
         val script = buildString {
             append("command -v cloudflared >/dev/null 2>&1 || pkg install -y cloudflared; ")
@@ -113,20 +132,23 @@ object TunnelManager {
 
         val ok = sendRunCommand(context, script)
         if (!ok) {
+            TunnelConfigStore.setSyncState(context, "error", "Gagal mengirim intent RUN_COMMAND ke Termux")
             return ToolResult(
                 "error",
-                message = "Gagal mengirim perintah ke Termux. Pastikan di Termux diizinkan: buka file ~/.termux/termux.properties dan isi 'allow-external-apps=true' (script setup resmi app juga bisa mengaturnya), lalu jalankan ulang setup dari tab Termux."
+                message = "Gagal mengirim perintah ke Termux. Pastikan ~/.termux/termux.properties berisi 'allow-external-apps=true', lalu jalankan setup 1-command di tab Termux."
             )
         }
 
         _tunnelUrl.value = null
         _isTunnelStarting.value = true
-        _tunnelStatus.value = "Menjalankan cloudflared di Termux… (install otomatis bila perlu, ±10-30 detik)"
-        observeLogFile()
-        return ToolResult("ok", result = "Perintah tunnel terkirim ke Termux. URL publik akan muncul otomatis di sini dalam ±10-30 detik.")
+        TunnelConfigStore.setSyncState(context, "idle", "")
+        _tunnelStatus.value = "Menjalankan cloudflared..."
+        observeLogFile(context.applicationContext)
+        return ToolResult("ok", result = "Perintah tunnel terkirim ke Termux. URL akan aktif otomatis dalam ±10-30 detik.")
     }
 
     fun stopTunnel(context: Context) {
+        TunnelConfigStore.init(context)
         sendRunCommand(
             context,
             "pkill -f 'cloudflared tunnel' 2>/dev/null; echo TUNNEL_STOPPED"
@@ -135,21 +157,95 @@ object TunnelManager {
         pollJob = null
         _isTunnelStarting.value = false
         _tunnelUrl.value = null
-        _tunnelStatus.value = "Tidak aktif"
+        TunnelConfigStore.setSyncState(context, "idle", "")
+        _tunnelStatus.value = "Idle"
     }
 
-    /** Kirim perintah ke Termux via RUN_COMMAND intent. */
+    /** Simpan konfigurasi permanen; bila quick tunnel aktif dan auto-sync ON, langsung sinkronkan ke URL baru. */
+    fun savePermanentAndSyncIfActive(
+        context: Context,
+        permanentUrl: String,
+        syncSecret: String,
+        autoSyncToProxy: Boolean
+    ): TunnelConfig {
+        val next = TunnelConfigStore.savePermanentSettings(context, permanentUrl, syncSecret, autoSyncToProxy)
+        val activeQuick = _tunnelUrl.value?.takeIf { it.contains("trycloudflare.com", ignoreCase = true) }
+            ?: next.lastQuickTunnelUrl.takeIf { it.contains("trycloudflare.com", ignoreCase = true) && _tunnelUrl.value != null }
+        if (next.mode == TunnelMode.PERMANENT_PROXY && !autoSyncToProxy && next.isValidPermanentUrl()) {
+            _tunnelUrl.value = next.normalizedPermanentBaseUrl()
+            TunnelConfigStore.setSyncState(context, "synced", "Mode manual (Named Tunnel / Tailscale)")
+            _tunnelStatus.value = "Aktif (OAuth Ready) — Auto-sync dilewati"
+        } else if (next.mode == TunnelMode.PERMANENT_PROXY && autoSyncToProxy && activeQuick != null && next.isValidPermanentUrl()) {
+            syncToPermanentHostAsync(context.applicationContext, activeQuick)
+        }
+        return next
+    }
+
+    /** Coba sinkronisasi ulang URL quick tunnel terakhir ke Permanent Tunnel URL yang tersimpan. */
+    fun retrySync(context: Context) {
+        TunnelConfigStore.init(context)
+        val cfg = TunnelConfigStore.config.value
+        val quick = _tunnelUrl.value?.takeIf { it.contains("trycloudflare.com", ignoreCase = true) }
+            ?: cfg.lastQuickTunnelUrl
+        if (quick.isBlank()) {
+            TunnelConfigStore.setSyncState(context, "error", "Belum ada URL Cloudflare aktif. Tekan Start Tunnel.")
+            _tunnelStatus.value = "Error: Belum ada URL Cloudflare aktif"
+            return
+        }
+        syncToPermanentHostAsync(context.applicationContext, quick)
+    }
+
+    private fun syncToPermanentHostAsync(appContext: Context, quickUrl: String) {
+        val cfg = TunnelConfigStore.config.value
+        if (!cfg.isValidPermanentUrl()) {
+            TunnelConfigStore.setSyncState(appContext, "error", "Permanent Tunnel URL harus diawali https://")
+            _tunnelStatus.value = "Error: URL permanen tidak valid"
+            return
+        }
+        if (cfg.permanentSyncSecret.isBlank()) {
+            TunnelConfigStore.setSyncState(appContext, "error", "Sync Secret kosong — isi secret atau matikan Auto-sync.")
+            _tunnelStatus.value = "Error: Sync Secret belum diisi"
+            return
+        }
+        TunnelConfigStore.setSyncState(appContext, "syncing", "Menghubungi ${cfg.normalizedPermanentBaseUrl()}/api/register...")
+        _tunnelStatus.value = "Menyinkronkan ke URL Permanen..."
+        scope.launch {
+            val res = PermanentTunnelSync.syncUpstreamToPermanentHost(
+                permanentBaseUrl = cfg.normalizedPermanentBaseUrl(),
+                syncSecret = cfg.permanentSyncSecret,
+                quickTunnelUrl = quickUrl,
+                deviceId = cfg.permanentDeviceId
+            )
+            res.onSuccess { syncedBase ->
+                TunnelConfigStore.setSyncState(appContext, "synced", "Tersinkron ke $syncedBase")
+                _tunnelStatus.value = "Aktif (OAuth Ready)"
+                Log.i(TAG, "Permanent tunnel synced: $syncedBase -> $quickUrl")
+            }.onFailure { err ->
+                val msg = err.message ?: "Sinkronisasi gagal"
+                TunnelConfigStore.setSyncState(appContext, "error", msg)
+                _tunnelStatus.value = "Error: $msg"
+                Log.w(TAG, "Permanent tunnel sync failed: $msg")
+            }
+        }
+    }
+
+    /** Kirim perintah ke Termux via RUN_COMMAND intent resmi. */
     private fun sendRunCommand(context: Context, script: String): Boolean = try {
         val intent = Intent(RUN_COMMAND_ACTION).apply {
             component = ComponentName(TERMUX_PACKAGE, "com.termux.app.RunCommandService")
             putExtra(RUN_COMMAND_PATH, "/data/data/com.termux/files/usr/bin/bash")
             putExtra(RUN_COMMAND_ARGUMENTS, arrayOf("-lc", script))
+            putExtra(RUN_COMMAND_WORKDIR, "/data/data/com.termux/files/home")
             putExtra(RUN_COMMAND_BACKGROUND, true)
         }
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-            context.startForegroundService(intent)
-        } else {
+        try {
             context.startService(intent)
+        } catch (ise: IllegalStateException) {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                throw ise
+            }
         }
         true
     } catch (e: Exception) {
@@ -157,8 +253,8 @@ object TunnelManager {
         false
     }
 
-    /** Pantau log tunnel sampai URL publik muncul. */
-    private fun observeLogFile() {
+    /** Pantau log tunnel sampai URL publik muncul, lalu auto-sync jika mode PERMANENT_PROXY. */
+    private fun observeLogFile(appContext: Context) {
         pollJob?.cancel()
         pollJob = scope.launch {
             val urlRegex = Regex("https://[a-zA-Z0-9-]+\\.trycloudflare\\.com")
@@ -175,10 +271,18 @@ object TunnelManager {
                 }
                 val match = urlRegex.find(content)
                 if (match != null) {
-                    _tunnelUrl.value = match.value
+                    val quickUrl = match.value
+                    _tunnelUrl.value = quickUrl
                     _isTunnelStarting.value = false
-                    _tunnelStatus.value = "Tunnel aktif 🎉"
-                    Log.i(TAG, "Tunnel URL: ${match.value}")
+                    TunnelConfigStore.setLastQuickTunnelUrl(appContext, quickUrl)
+                    Log.i(TAG, "Tunnel URL: $quickUrl")
+
+                    val cfg = TunnelConfigStore.config.value
+                    if (cfg.mode == TunnelMode.PERMANENT_PROXY && cfg.autoSyncToProxy) {
+                        syncToPermanentHostAsync(appContext, quickUrl)
+                    } else {
+                        _tunnelStatus.value = "Tunnel aktif"
+                    }
                     return@launch
                 }
                 when {
@@ -187,22 +291,23 @@ object TunnelManager {
                         _tunnelStatus.value = "Gagal tersambung ke internet/server. Cek koneksi lalu coba lagi."
                     }
                     content.contains("command not found", ignoreCase = true) -> {
-                        _tunnelStatus.value = "cloudflared gagal diinstall di Termux. Jalankan 'pkg install cloudflared' manual lalu coba lagi."
+                        _tunnelStatus.value = "cloudflared gagal diinstall di Termux. Jalankan 'pkg install cloudflared' manual."
                     }
                     content.isNotBlank() && waited % 10000 == 0L -> {
-                        _tunnelStatus.value = "Menunggu URL tunnel… (${waited / 1000} detik)"
+                        _tunnelStatus.value = "Menunggu URL tunnel... (${waited / 1000} detik)"
                     }
                 }
             }
             if (_tunnelUrl.value == null) {
                 _isTunnelStarting.value = false
-                _tunnelStatus.value = "Timeout menunggu URL (90 detik). Cek log di Termux / koneksi internet, lalu coba lagi."
+                _tunnelStatus.value = "Error: Timeout menunggu URL (90 detik)"
             }
         }
     }
 
-    /** Simpan URL tunnel agar bisa dipakai ulang (mis. untuk reminder panduan). */
-    fun buildMcpTunnelUrl(tunnelUrl: String): String = tunnelUrl.trimEnd('/') + "/mcp"
+    /** Bangun endpoint MCP (/mcp) dari URL dasar tunnel. */
+    fun buildMcpTunnelUrl(tunnelUrl: String): String =
+        tunnelUrl.trim().trimEnd('/').removeSuffix("/mcp") + "/mcp"
 
     fun openTermuxSetup(context: Context) {
         try {

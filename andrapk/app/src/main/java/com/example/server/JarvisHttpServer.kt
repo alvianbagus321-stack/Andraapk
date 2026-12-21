@@ -247,6 +247,11 @@ class JarvisHttpServer(
         }
 
         // Public setup scripts and Termux scripts can be fetched directly from localhost
+        if (path == "/setup-all.sh") {
+            val script = TermuxScripts.getAllInOneSetupScript(token, port)
+            sendResponse(output, 200, script, "text/x-shellscript", method, path, clientIp, "Served setup-all.sh")
+            return
+        }
         if (path == "/setup.sh") {
             val script = TermuxScripts.getSetupScript(token, port)
             sendResponse(output, 200, script, "text/x-shellscript", method, path, clientIp, "Served setup.sh")
@@ -272,13 +277,13 @@ class JarvisHttpServer(
 
         // ===== OAuth 2.0 Authorization Server (PUBLIK — dipakai klien MCP: ChatGPT, Claude, dll) =====
         if (path == "/.well-known/oauth-authorization-server" && method == "GET") {
-            val host = req.headers["host"] ?: "127.0.0.1:$port"
+            val host = OAuthManager.detectHost(req.headers, port)
             val scheme = OAuthManager.detectScheme(req.headers)
             sendResponse(output, 200, OAuthManager.metadata(host, scheme).toString(), "application/json", method, path, clientIp, "OAuth metadata")
             return
         }
         if ((path == "/.well-known/oauth-protected-resource" || path == "/.well-known/oauth-protected-resource/mcp") && method == "GET") {
-            val host = req.headers["host"] ?: "127.0.0.1:$port"
+            val host = OAuthManager.detectHost(req.headers, port)
             val scheme = OAuthManager.detectScheme(req.headers)
             sendResponse(output, 200, OAuthManager.protectedResourceMetadata(host, scheme).toString(), "application/json", method, path, clientIp, "OAuth protected resource metadata")
             return
@@ -328,7 +333,7 @@ class JarvisHttpServer(
                 put("retryable", false)
             }.toString()
             val extra = if (path == "/mcp") {
-                val host = req.headers["host"] ?: "127.0.0.1:$port"
+                val host = OAuthManager.detectHost(req.headers, port)
                 val scheme = OAuthManager.detectScheme(req.headers)
                 mapOf("WWW-Authenticate" to "Bearer resource_metadata=\"$scheme://$host/.well-known/oauth-protected-resource/mcp\"")
             } else {

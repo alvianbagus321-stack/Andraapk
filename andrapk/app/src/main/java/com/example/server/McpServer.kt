@@ -190,6 +190,11 @@ object McpServer {
         val properties = JSONObject()
         try {
             val raw = JSONObject(schemaStr)
+            // Jika sudah berupa JSON Schema valid (mis. dari McpClientManager / mcp_canva_*),
+            // teruskan langsung agar $schema/properties/required tidak ikut terbungkus sebagai parameter.
+            if (raw.optString("type") == "object" && (raw.has("properties") || raw.has("\$schema"))) {
+                return raw
+            }
             val keys = raw.names() ?: return emptyObjectSchema()
             for (i in 0 until keys.length()) {
                 val key = keys.optString(i)

@@ -45,9 +45,11 @@ import com.example.service.McpAuthMode
 import com.example.service.McpClientManager
 import com.example.service.McpConnectionState
 import com.example.service.McpServerConfig
+import com.example.ui.components.LiquidSegmentedControl
+import com.example.ui.components.SlateSwitch
 
 private val ToolCardBorderActive = BorderStroke(1.dp, JarvisBorder)
-private val ToolCardBorderMuted = BorderStroke(1.dp, JarvisBorder.copy(alpha = 0.45f))
+private val ToolCardBorderMuted = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
 
 private data class ToolsFilterCounts(
     val total: Int,
@@ -170,7 +172,7 @@ fun JarvisToolsScreen(modifier: Modifier = Modifier) {
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = JarvisBackground,
+        containerColor = Color.Transparent,
         floatingActionButton = {
             FloatingActionButton(
                 onClick = {
@@ -184,8 +186,10 @@ fun JarvisToolsScreen(modifier: Modifier = Modifier) {
                 containerColor = JarvisCyan,
                 contentColor = JarvisOnPrimary,
                 elevation = FloatingActionButtonDefaults.elevation(2.dp, 4.dp),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.testTag("fab_add_tool")
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .padding(bottom = 80.dp)
+                    .testTag("fab_add_tool")
             ) {
                 Icon(
                     Icons.Default.Add,
@@ -210,8 +214,10 @@ fun JarvisToolsScreen(modifier: Modifier = Modifier) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = if (selectedFilter == "mcp") "MCP Hub & Preset" else "Katalog Tools",
-                        style = MaterialTheme.typography.titleLarge,
                         color = JarvisTextPrimary,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.4).sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -219,10 +225,10 @@ fun JarvisToolsScreen(modifier: Modifier = Modifier) {
                         text = if (selectedFilter == "mcp") {
                             "$connectedMcpCount terhubung dari ${mcpServers.size} server MCP"
                         } else {
-                            "${counts.active} aktif dari ${counts.total} tersedia"
+                            "${counts.active} aktif · ${counts.total} tersedia"
                         },
-                        style = MaterialTheme.typography.bodySmall,
                         color = JarvisTextSecondary,
+                        fontSize = 12.sp,
                         maxLines = 1
                     )
                 }
@@ -317,14 +323,14 @@ fun JarvisToolsScreen(modifier: Modifier = Modifier) {
                 Spacer(modifier = Modifier.height(6.dp))
             }
 
-            // Search Input
+            // Search Input (frosted smoked glass)
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
                 placeholder = {
                     Text(
                         if (selectedFilter == "mcp") "Cari preset MCP (Canva, GitHub, Notion, Figma)..."
-                        else "Cari nama, ID, atau kategori tool...",
+                        else "Cari nama, ID, atau kategori...",
                         fontSize = 12.5.sp,
                         color = JarvisTextTertiary,
                         maxLines = 1,
@@ -342,26 +348,26 @@ fun JarvisToolsScreen(modifier: Modifier = Modifier) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("input_search_tools"),
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(GlassRadius.Input),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = JarvisBorderStrong,
                     unfocusedBorderColor = JarvisBorder,
                     focusedTextColor = JarvisTextPrimary,
                     unfocusedTextColor = JarvisTextPrimary,
                     cursorColor = JarvisCyan,
-                    focusedContainerColor = JarvisSurface,
-                    unfocusedContainerColor = JarvisSurface
+                    focusedContainerColor = Color.White.copy(alpha = 0.08f),
+                    unfocusedContainerColor = Color.White.copy(alpha = 0.055f)
                 ),
                 singleLine = true
             )
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            // Filter Chips
+            // Filter Chips (pill frosted glass)
             val chipColors = FilterChipDefaults.filterChipColors(
-                containerColor = JarvisSurface,
+                containerColor = Color.White.copy(alpha = 0.05f),
                 labelColor = JarvisTextSecondary,
-                selectedContainerColor = JarvisSurfaceElevated,
+                selectedContainerColor = Color.White.copy(alpha = 0.16f),
                 selectedLabelColor = JarvisTextPrimary
             )
             val filterChips = remember(counts, installedGitHubTools.size, connectedMcpCount, mcpServers.size) {
@@ -379,20 +385,20 @@ fun JarvisToolsScreen(modifier: Modifier = Modifier) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 filterChips.forEach { (key, label) ->
                     val isSel = selectedFilter == key
                     FilterChip(
                         selected = isSel,
                         onClick = { selectedFilter = key },
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(999.dp),
                         colors = chipColors,
                         border = FilterChipDefaults.filterChipBorder(
                             enabled = true,
                             selected = isSel,
                             borderColor = JarvisBorder,
-                            selectedBorderColor = if (key == "mcp") JarvisCyan else JarvisBorderStrong
+                            selectedBorderColor = if (key == "mcp") JarvisCyan.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.42f)
                         ),
                         label = {
                             Text(
@@ -749,13 +755,19 @@ fun PermissionModeCard(
     onModeSelected: (AiPermissionMode) -> Unit,
     onOpenCustomSettings: () -> Unit
 ) {
+    val selectedIndex = when (currentMode) {
+        AiPermissionMode.SANDBOXED -> 0
+        AiPermissionMode.LOW_RISK -> 1
+        AiPermissionMode.FULL_ACCESS -> 2
+        AiPermissionMode.CUSTOM -> 3
+    }
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = JarvisSurface,
-        shape = RoundedCornerShape(12.dp),
+        color = GlassSurfaceTint,
+        shape = RoundedCornerShape(GlassRadius.Card),
         border = ToolCardBorderActive
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        Column(modifier = Modifier.padding(14.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -763,19 +775,14 @@ fun PermissionModeCard(
                 Icon(
                     Icons.Default.Security,
                     contentDescription = null,
-                    tint = when (currentMode) {
-                        AiPermissionMode.SANDBOXED -> JarvisTeal
-                        AiPermissionMode.LOW_RISK -> JarvisAmber
-                        AiPermissionMode.FULL_ACCESS -> JarvisRed
-                        AiPermissionMode.CUSTOM -> JarvisCyan
-                    },
+                    tint = JarvisTextPrimary,
                     modifier = Modifier.size(16.dp)
                 )
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = "Mode Izin AI",
                     color = JarvisTextPrimary,
-                    fontSize = 12.sp,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f)
                 )
@@ -784,7 +791,7 @@ fun PermissionModeCard(
                     TextButton(
                         onClick = onOpenCustomSettings,
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                        modifier = Modifier.height(28.dp)
+                        modifier = Modifier.height(26.dp)
                     ) {
                         Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(14.dp), tint = JarvisCyan)
                         Spacer(modifier = Modifier.width(4.dp))
@@ -793,45 +800,22 @@ fun PermissionModeCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                PermissionModeOption(
-                    title = "Sandboxed",
-                    subtitle = "Baca saja",
-                    isSelected = currentMode == AiPermissionMode.SANDBOXED,
-                    activeColor = JarvisTeal,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onModeSelected(AiPermissionMode.SANDBOXED) }
-                )
-                PermissionModeOption(
-                    title = "Low Risk",
-                    subtitle = "Aman",
-                    isSelected = currentMode == AiPermissionMode.LOW_RISK,
-                    activeColor = JarvisAmber,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onModeSelected(AiPermissionMode.LOW_RISK) }
-                )
-                PermissionModeOption(
-                    title = "Full Access",
-                    subtitle = "Penuh",
-                    isSelected = currentMode == AiPermissionMode.FULL_ACCESS,
-                    activeColor = JarvisRed,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onModeSelected(AiPermissionMode.FULL_ACCESS) }
-                )
-                PermissionModeOption(
-                    title = "Custom",
-                    subtitle = "Kustom",
-                    isSelected = currentMode == AiPermissionMode.CUSTOM,
-                    activeColor = JarvisCyan,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onModeSelected(AiPermissionMode.CUSTOM) }
-                )
-            }
+            LiquidSegmentedControl(
+                options = listOf("Sandboxed", "Low Risk", "Full Access", "Custom"),
+                selectedIndex = selectedIndex,
+                dangerIndex = 2,
+                onSelect = { idx ->
+                    val mode = when (idx) {
+                        0 -> AiPermissionMode.SANDBOXED
+                        1 -> AiPermissionMode.LOW_RISK
+                        2 -> AiPermissionMode.FULL_ACCESS
+                        else -> AiPermissionMode.CUSTOM
+                    }
+                    onModeSelected(mode)
+                }
+            )
         }
     }
 }
@@ -893,133 +877,129 @@ fun ToolItemCard(
         ToolRiskLevel.LOW -> JarvisAmber
         ToolRiskLevel.HIGH -> JarvisRed
     }
-    val riskLabel = when (tool.riskLevel) {
-        ToolRiskLevel.SAFE -> "Aman"
-        ToolRiskLevel.LOW -> "Rendah"
-        ToolRiskLevel.HIGH -> "Tinggi"
+    val toolIcon = remember(tool.id, tool.category) {
+        when {
+            tool.id.contains("tap") || tool.id.contains("swipe") || tool.id.contains("drag") -> Icons.Default.TouchApp
+            tool.id.contains("type") || tool.id.contains("key") -> Icons.Default.Keyboard
+            tool.id.contains("app") -> Icons.Default.WebAsset
+            tool.id.contains("shell") || tool.id.contains("term") -> Icons.Default.Terminal
+            tool.id.contains("screen") || tool.id.contains("ocr") -> Icons.Default.Screenshot
+            tool.category.contains("MCP", true) -> Icons.Default.Extension
+            else -> Icons.Default.Build
+        }
     }
 
+    // Static frosted smoked glass (0ms blur cost -> 60 FPS scroll for 122+ items)
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = JarvisSurface,
-        shape = RoundedCornerShape(12.dp),
+        color = if (tool.isEnabled) GlassSurfaceTint else Color.White.copy(alpha = 0.04f),
+        shape = RoundedCornerShape(18.dp),
         border = if (tool.isEnabled) ToolCardBorderActive else ToolCardBorderMuted
     ) {
-        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (tool.createdByAi) "${tool.name} · AI" else tool.name,
-                        color = if (tool.isEnabled) JarvisTextPrimary else JarvisTextSecondary,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = tool.id,
-                        color = JarvisTextTertiary,
-                        fontSize = 10.5.sp,
-                        fontFamily = FontFamily.Monospace,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                Switch(
-                    checked = tool.isEnabled,
-                    onCheckedChange = { onToggle(tool.id) },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = JarvisCyan,
-                        checkedBorderColor = Color.Transparent,
-                        uncheckedThumbColor = JarvisTextSecondary,
-                        uncheckedTrackColor = JarvisSurfaceVariant,
-                        uncheckedBorderColor = JarvisBorderStrong
-                    ),
-                    modifier = Modifier.testTag("switch_${tool.id}")
+                Icon(
+                    imageVector = toolIcon,
+                    contentDescription = null,
+                    tint = if (tool.isEnabled) JarvisTextPrimary else JarvisTextSecondary,
+                    modifier = Modifier.size(19.dp)
                 )
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.width(12.dp))
 
-            Text(
-                text = tool.description,
-                color = JarvisTextSecondary,
-                fontSize = 12.sp,
-                lineHeight = 16.5.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-            HorizontalDivider(color = JarvisBorder, thickness = 1.dp)
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // Single clean metadata line + crisp action buttons (zero pill sandwich)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(riskColor)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "${tool.scriptType.name} · ${tool.category} · $riskLabel",
-                    color = JarvisTextTertiary,
-                    fontSize = 10.5.sp,
+                    text = if (tool.createdByAi) "${tool.name} · AI" else tool.name,
+                    color = if (tool.isEnabled) JarvisTextPrimary else JarvisTextSecondary,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
+                    overflow = TextOverflow.Ellipsis
                 )
-
-                IconButton(
-                    onClick = { onTestRun(tool) },
-                    modifier = Modifier.size(36.dp)
+                Spacer(modifier = Modifier.height(3.dp))
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = Color.White.copy(alpha = 0.08f)
                 ) {
-                    Icon(
-                        Icons.Default.PlayArrow,
-                        contentDescription = "Uji coba tool",
-                        tint = JarvisEmerald,
-                        modifier = Modifier.size(18.dp)
+                    Text(
+                        text = tool.id,
+                        color = JarvisTextSecondary,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
+            }
 
+            Spacer(modifier = Modifier.width(6.dp))
+
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(riskColor)
+            )
+
+            IconButton(
+                onClick = { onEdit(tool) },
+                modifier = Modifier.size(30.dp)
+            ) {
+                Icon(
+                    Icons.Default.Edit,
+                    contentDescription = "Edit tool",
+                    tint = JarvisTextSecondary,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+
+            IconButton(
+                onClick = { onTestRun(tool) },
+                modifier = Modifier.size(30.dp)
+            ) {
+                Icon(
+                    Icons.Default.PlayArrow,
+                    contentDescription = "Uji coba tool",
+                    tint = JarvisTextPrimary,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+
+            if (!tool.isBuiltIn) {
                 IconButton(
-                    onClick = { onEdit(tool) },
-                    modifier = Modifier.size(36.dp)
+                    onClick = { onDelete(tool) },
+                    modifier = Modifier.size(28.dp)
                 ) {
                     Icon(
-                        Icons.Default.Edit,
-                        contentDescription = "Edit tool",
-                        tint = JarvisTextSecondary,
+                        Icons.Default.DeleteOutline,
+                        contentDescription = "Hapus tool",
+                        tint = JarvisRed,
                         modifier = Modifier.size(16.dp)
                     )
                 }
-
-                if (!tool.isBuiltIn) {
-                    IconButton(
-                        onClick = { onDelete(tool) },
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.DeleteOutline,
-                            contentDescription = "Hapus tool",
-                            tint = JarvisRed,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
-                }
             }
+
+            Spacer(modifier = Modifier.width(4.dp))
+
+            SlateSwitch(
+                checked = tool.isEnabled,
+                onCheckedChange = { onToggle(tool.id) },
+                modifier = Modifier.testTag("switch_${tool.id}")
+            )
         }
     }
 }

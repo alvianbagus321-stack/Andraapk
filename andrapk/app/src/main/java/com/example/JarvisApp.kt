@@ -42,6 +42,9 @@ class JarvisApp : Application() {
         com.example.service.ToolManager.init(this)
         com.example.service.GitHubToolManager.init(this)
         com.example.service.McpClientManager.init(this)
+        com.example.service.AdbShizukuManager.initShizukuListeners(this)
+        com.example.service.TunnelConfigStore.init(this)
+        com.example.ui.theme.ThemeSettingsStore.init(this)
 
         // Hotword manager: hanya membaca prefs sinkron; SpeechRecognizer (berat)
         // baru dinyalakan terjadwal belakangan — lihat init() di managernya.

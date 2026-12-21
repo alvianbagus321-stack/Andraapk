@@ -61,7 +61,17 @@ object ScreenshotManager {
             h > w -> "portrait"
             else -> "persegi"
         }
-        lastCaptureInfoStr = w.toString() + "x" + h + " (" + orientasi + ") via " + source
+        val maxDim = 1568
+        val scaledNote = if (w > maxDim || h > maxDim) {
+            val scale = maxDim.toFloat() / maxOf(w, h)
+            val sw = (w * scale).toInt().coerceAtLeast(1)
+            val sh = (h * scale).toInt().coerceAtLeast(1)
+            val invScale = String.format(Locale.US, "%.3f", w.toFloat() / sw)
+            " → JPEG ${sw}x${sh} (scaleX=scaleY=${invScale}x ke display)"
+        } else {
+            " (skala 1.000x)"
+        }
+        lastCaptureInfoStr = "${w}x${h} ($orientasi) via $source$scaledNote"
         return lastCaptureInfoStr
     }
 

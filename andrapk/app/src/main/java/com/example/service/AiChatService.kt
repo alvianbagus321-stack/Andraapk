@@ -1278,7 +1278,8 @@ object AiChatService {
             "type_text", "send_text" -> {
                 val text = params.optString("text", params.optString("value", params.optString("query", "")))
                 val elemId = params.optString("element_id", params.optString("id", "")).ifEmpty { null }
-                if (service != null) service.typeText(elemId, text) else ToolResult("error", message = "Accessibility Service belum aktif")
+                val verifyText = params.optBoolean("verify_text", false)
+                if (service != null) service.typeText(elemId, text, verifyText) else ToolResult("error", message = "Accessibility Service belum aktif")
             }
             "tap", "click" -> {
                 if (service == null) return ToolResult("error", message = "Accessibility Service belum aktif")
@@ -1297,6 +1298,17 @@ object AiChatService {
                     params.optDouble("x2", 500.0).toFloat(),
                     params.optDouble("y2", 500.0).toFloat(),
                     params.optLong("duration_ms", 300L)
+                )
+            }
+            "hold_and_drag", "long_press_drag" -> {
+                if (service == null) return ToolResult("error", message = "Accessibility Service belum aktif")
+                service.holdAndDrag(
+                    params.optDouble("x1", 360.0).toFloat(),
+                    params.optDouble("y1", 800.0).toFloat(),
+                    params.optLong("hold_ms", 600L),
+                    params.optDouble("x2", 360.0).toFloat(),
+                    params.optDouble("y2", 400.0).toFloat(),
+                    params.optLong("move_ms", 400L)
                 )
             }
             "press_key", "press_button" -> {
@@ -1357,13 +1369,21 @@ object AiChatService {
                 )
                 if (shot != null) {
                     ImageDecodeManager.rememberScreenshot(shot.base64)
+                    val metrics = ScreenshotManager.getScreenMetrics(com.example.JarvisApp.instance)
+                    val scaleNote = if (shot.width != metrics.widthPixels || shot.height != metrics.heightPixels) {
+                        val sx = String.format(java.util.Locale.US, "%.3f", metrics.widthPixels.toFloat() / shot.width.coerceAtLeast(1))
+                        val sy = String.format(java.util.Locale.US, "%.3f", metrics.heightPixels.toFloat() / shot.height.coerceAtLeast(1))
+                        " | display ${metrics.widthPixels}x${metrics.heightPixels}, scaleX=$sx, scaleY=$sy"
+                    } else {
+                        " | display ${metrics.widthPixels}x${metrics.heightPixels}, scale=1.000"
+                    }
                     val savedNote = if (shot.savedPath != null) "\n💾 Tersimpan: ${shot.savedPath}" else ""
                     val gridNote = if (shot.annotated && shot.elementsSummary.isNotBlank()) "\n${shot.elementsSummary}" else ""
                     val extraMap = mutableMapOf<String, Any?>("screenshot_b64" to shot.base64)
                     if (shot.savedPath != null) extraMap["screenshot_path"] = shot.savedPath
                     ToolResult(
                         "ok",
-                        result = "🖼️ Tangkapan layar OK (${shot.width}x${shot.height}, ${shot.source}, ${shot.base64.length / 1024} KB).$savedNote$gridNote",
+                        result = "🖼️ Tangkapan layar OK (${shot.width}x${shot.height}$scaleNote, ${shot.source}, ${shot.base64.length / 1024} KB).$savedNote$gridNote",
                         extra = extraMap
                     )
                 } else {
@@ -1371,6 +1391,7 @@ object AiChatService {
                 }
             }
             "ocr_screenshot" -> {
+                val includeBoxes = params.optBoolean("include_boxes", true)
                 val (shot, errorMsg) = ScreenshotManager.captureForAgent(
                     context = com.example.JarvisApp.instance,
                     hideOverlay = params.optBoolean("hide_overlay", true),
@@ -1380,21 +1401,48 @@ object AiChatService {
                 val base64 = shot?.base64
                 if (base64 != null) {
                     ImageDecodeManager.rememberScreenshot(base64)
-                    val text = runCatching {
+                    val metrics = ScreenshotManager.getScreenMetrics(com.example.JarvisApp.instance)
+                    val ocrRes = runCatching {
                         val bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
                         val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                         if (bmp == null) null
                         else {
-                            val r = com.example.quiz.OcrEngine.recognize(bmp)
+                            val sx = metrics.widthPixels.toFloat() / bmp.width.coerceAtLeast(1)
+                            val sy = metrics.heightPixels.toFloat() / bmp.height.coerceAtLeast(1)
+                            val r = com.example.quiz.OcrEngine.recognizeWithBoxes(bmp)
+                            val dims = Triple(bmp.width, bmp.height, Pair(sx, sy))
                             bmp.recycle()
-                            r.getOrNull()
+                            r.getOrNull()?.let { boxes -> Pair(boxes, dims) }
                         }
                     }.getOrNull()
-                    if (text.isNullOrBlank()) {
+                    val boxes = ocrRes?.first.orEmpty()
+                    if (boxes.isEmpty()) {
                         ToolResult("ok", result = "Tangkapan berhasil, tapi OCR tidak membaca teks apa pun. Layar mungkin berisi gambar tanpa teks, atau tangkapan kosong/hitam — ulangi, atau pakai tool screenshot.")
                     } else {
-                        val shown = text.take(4000) + if (text.length > 4000) "\n...(+${text.length - 4000} karakter lagi)" else ""
-                        ToolResult("ok", result = "🔤 Teks di layar (OCR satu langkah):\n$shown", extra = mapOf("screenshot_b64" to base64))
+                        val (bw, bh, scalePair) = ocrRes!!.second
+                        val (sx, sy) = scalePair
+                        val fullText = boxes.joinToString("\n") { it.text }
+                        val shown = fullText.take(3500) + if (fullText.length > 3500) "\n...(+${fullText.length - 3500} karakter lagi)" else ""
+                        val boxJson = if (includeBoxes) {
+                            val arr = org.json.JSONArray()
+                            for (bb in boxes.take(80)) {
+                                arr.put(
+                                    org.json.JSONObject().apply {
+                                        put("text", bb.text)
+                                        put("x", (bb.left * sx).toInt())
+                                        put("y", (bb.top * sy).toInt())
+                                        put("w", ((bb.right - bb.left) * sx).toInt().coerceAtLeast(0))
+                                        put("h", ((bb.bottom - bb.top) * sy).toInt().coerceAtLeast(0))
+                                    }
+                                )
+                            }
+                            "\n\nBounding boxes (skala display ${metrics.widthPixels}x${metrics.heightPixels}, dari bitmap ${bw}x${bh}):\n$arr"
+                        } else ""
+                        ToolResult(
+                            "ok",
+                            result = "🔤 Teks di layar (OCR satu langkah):\n$shown$boxJson",
+                            extra = mapOf("screenshot_b64" to base64)
+                        )
                     }
                 } else {
                     ToolResult("error", message = errorMsg ?: "Gagal mengambil tangkapan layar.")
